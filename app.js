@@ -26,7 +26,12 @@ function h(tag, p = {}, ...kids) {            // tiny element builder
 const empty = msg => h('p', { class: 'muted' }, msg);
 
 /* ---------- storage ---------- */
-const fresh = () => ({ v: 1, unit: 'kg', routine: null, log: [], targets: [], lastBackup: null });
+const fresh = () => ({ v: 1, unit: 'kg', routine: null, log: [], targets: [], sessions: [], lastBackup: null });
+function norm(s) {                           // fills in fields older saves/backups don't have
+  s.sessions = Array.isArray(s.sessions) ? s.sessions : [];
+  if (s.routine && s.routine.type === 'cycle') s.routine.pos = Number.isInteger(s.routine.pos) ? s.routine.pos : 0;
+  return s;
+}
 
 function valid(s) {                           // shape check, used for loading AND importing
   if (!s || typeof s !== 'object' || s.v !== 1) return false;
@@ -39,7 +44,7 @@ function valid(s) {                           // shape check, used for loading A
       [e.sets, e.repMin, e.repMax, e.weight].every(Number.isFinite)));
 }
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (valid(s)) return s; }
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (valid(s)) return norm(s); }
   catch (e) { console.error('Load failed', e); }
   return fresh();
 }
@@ -48,7 +53,8 @@ function save() {
   catch (e) { alert('Could not save. Storage may be full or blocked. Export a backup if you can.'); }
 }
 let state = load();
-let tab = 'routine';
+let tab = state.routine ? 'today' : 'routine';
+let animate = true; // only play slide-in when switching tabs, not on every edit
 
 const allExercises = () => (state.routine ? state.routine.days.flatMap(d => d.exercises) : []);
 const findEx = id => allExercises().find(e => e.id === id);
@@ -80,10 +86,10 @@ function exRow(e, d) {
       if (e.repMax < e.repMin) { e.repMax = e.repMin; save(); render(); } else save();
     }
   });
-  return h('div', { class: 'row' }, h('b', {}, e.name),
+  return h('div', { class: 'row' }, h('b', {}, e.name), h('div', { class: 'vals' },
     num('sets', 1, 20), 'sets', num('repMin', 1, 100), 'to', num('repMax', 1, 100), 'reps',
     h('span', { class: 'muted' }, `@ ${e.weight} ${state.unit}`),
-    h('button', { class: 'ghost', onclick: () => { d.exercises = d.exercises.filter(x => x !== e); save(); render(); } }, 'x'));
+    h('button', { class: 'ghost', onclick: () => { d.exercises = d.exercises.filter(x => x !== e); save(); render(); } }, 'x')));
 }
 
 function addForm(d) {
@@ -101,8 +107,8 @@ function addForm(d) {
     save(); render();
   };
   name.addEventListener('keydown', ev => ev.key === 'Enter' && add());
-  return h('div', { class: 'row' }, name, sets, 'sets', min, 'to', max, 'reps @', w, state.unit,
-    h('button', { onclick: add }, 'Add'));
+  return h('div', { class: 'row' }, name, h('div', { class: 'vals' }, sets, 'sets', min, 'to', max, 'reps @', w, state.unit,
+    h('button', { onclick: add }, 'Add')));
 }
 
 function dayCard(d) {
@@ -134,7 +140,7 @@ function viewRoutine() {
     ' ',
     h('button', { class: 'ghost', onclick: () => {
       if (confirm('Start over? This deletes your routine and targets (your overload log stays).')) {
-        state.routine = null; state.targets = []; save(); render();
+        state.routine = null; state.targets = []; state.sessions = []; save(); render();
       }
     } }, 'Start over'));
 }
@@ -150,8 +156,15 @@ function viewOverload() {
       const go = w => {
         w = wt(w);
         if (w <= e.weight) return alert(`New weight must be higher than ${e.weight} ${state.unit}.`);
-        state.log.push({ id: uid(), exId: e.id, name: e.name, from: e.weight, to: w, date: today() });
+        const before = earned(), old = e.weight;
+        const open = state.targets.filter(t => t.exId === e.id && e.weight < t.goal);
+        state.log.push({ id: uid(), exId: e.id, name: e.name, from: old, to: w, date: today() });
         e.weight = w; save(); render();
+        const fresh = earned().filter(n => !before.includes(n));
+        const gain = `+${+(w - old).toFixed(2)} ${state.unit} on ${e.name}`;
+        if (open.some(t => w >= t.goal)) celebrate('Target hit!', gain);
+        else if (fresh.length) celebrate('Badge unlocked: ' + fresh[0], gain);
+        else celebrate('Overload!', gain);
       };
       inp.addEventListener('keydown', ev => ev.key === 'Enter' && go(inp.value));
       return h('div', { class: 'row' }, h('b', {}, e.name),
@@ -163,14 +176,120 @@ function viewOverload() {
 
 /* ---------- achievement log ---------- */
 function viewLog() {
-  if (!state.log.length) return empty('No overloads yet. Hit "Overload" on the Overload tab.');
+  const got = earned();
+  const badges = h('section', { class: 'card' }, h('h2', {}, `Badges (${got.length}/${BADGES.length})`),
+    h('div', { class: 'badges' }, BADGES.map(([n, d]) =>
+      h('div', { class: 'badge' + (got.includes(n) ? ' on' : '') }, h('b', {}, n), h('small', {}, d)))));
+  if (!state.log.length) return h('div', {}, badges, empty('No overloads yet. Hit "Overload" on the Overload tab.'));
   const days = new Set(state.log.map(l => l.date)).size;
-  return h('section', { class: 'card' },
+  return h('div', {}, badges, h('section', { class: 'card' },
     h('h2', {}, `${state.log.length} overloads on ${days} days`),
     [...state.log].reverse().map(l => h('div', { class: 'row' },
       h('span', { class: 'muted' }, l.date), h('b', {}, l.name),
       h('span', {}, `${l.from} -> ${l.to} ${state.unit}`),
-      h('span', { class: 'plus' }, `+${+(l.to - l.from).toFixed(2)}`))));
+      h('span', { class: 'plus' }, `+${+(l.to - l.from).toFixed(2)}`)))));
+}
+
+/* ---------- today, sessions, streaks ---------- */
+// A "session" is one logged action for a calendar day: done, skip or push.
+const fmt = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+const addDays = (ds, n) => { const d = new Date(ds + 'T00:00:00'); d.setDate(d.getDate() + n); return fmt(d); };
+const weekdayOf = ds => (new Date(ds + 'T00:00:00').getDay() + 6) % 7;      // Mon=0 ... Sun=6
+const sess = () => state.sessions.find(x => x.date === today());
+
+function current() {                          // the workout scheduled for today
+  const r = state.routine; if (!r) return null;
+  if (r.type === 'cycle') return r.days[r.pos % r.days.length];
+  return r.days.find(d => d.weekday === weekdayOf(today())) || null;       // weekly: missed days just lapse
+}
+
+function logSession(kind) {
+  const d = current(), r = state.routine, before = earned();
+  state.sessions.push({ date: today(), day: d ? d.name : 'Rest', kind, work: !!(d && d.exercises.length) });
+  if (r.type === 'cycle' && kind !== 'push') r.pos = (r.pos + 1) % r.days.length;   // push keeps today's day for tomorrow
+  save(); render();
+  if (kind !== 'done') return;
+  const fresh = earned().filter(n => !before.includes(n));
+  celebrate(fresh.length ? 'Badge unlocked: ' + fresh[0] : 'Workout done!', 'Streak: ' + streakInfo().cur);
+}
+
+function streakInfo() {                       // build a list of 1 (done) / 0 (missed), then read runs off it
+  const r = state.routine, out = [];
+  if (r && r.type === 'cycle') {
+    for (const x of state.sessions) { if (x.kind === 'skip') out.push(0); else if (x.kind === 'done' && x.work) out.push(1); }
+  } else if (r) {
+    const done = new Set(state.sessions.filter(x => x.kind === 'done').map(x => x.date));
+    const first = [...done].sort()[0];
+    if (first) for (let d = first; d <= today(); d = addDays(d, 1)) {
+      const planned = r.days.some(x => x.weekday === weekdayOf(d) && x.exercises.length);
+      if (done.has(d)) out.push(1); else if (planned && d < today()) out.push(0);
+    }
+  }
+  let run = 0, best = 0;
+  for (const o of out) { run = o ? run + 1 : 0; best = Math.max(best, run); }
+  return { cur: run, best };
+}
+
+function viewToday() {
+  const r = state.routine;
+  if (!r) return empty('Create a routine first.');
+  const d = current(), s = sess(), work = d && d.exercises.length;
+  const next = r.type === 'cycle' ? ` Next up: ${r.days[r.pos % r.days.length].name}.` : '';
+  let actions;
+  if (s) actions = h('p', { class: 'done' }, `Logged today: ${s.kind}.${next}`);
+  else if (r.type === 'cycle') actions = h('div', { class: 'row' },
+    h('button', { onclick: () => logSession('done') }, work ? 'Mark done' : 'Rest day done'),
+    h('button', { onclick: () => logSession('push') }, 'Push to next day'),
+    h('button', { class: 'ghost', onclick: () => logSession('skip') }, 'Skip day'));
+  else actions = d ? h('button', { onclick: () => logSession('done') }, 'Mark done')
+                   : empty('Nothing scheduled today. In weekly routines, missed days are simply skipped.');
+  return h('section', { class: 'card' }, h('h2', {}, `Today: ${d ? d.name : 'Rest day'}`),
+    h('p', { class: 'muted' }, `Current streak: ${streakInfo().cur}`),
+    work ? d.exercises.map(e => h('div', { class: 'row' }, h('b', {}, e.name),
+      h('span', {}, `${e.sets} x ${e.repMin}-${e.repMax} @ ${e.weight} ${state.unit}`))) : empty('No exercises today.'),
+    actions);
+}
+
+function viewStreaks() {
+  const { cur, best } = streakInfo();
+  const hist = [...state.sessions].reverse().slice(0, 30);
+  return h('div', {},
+    h('section', { class: 'card' }, h('h2', {}, 'Workout streak'), h('div', { class: 'big' }, String(cur)),
+      h('p', { class: 'muted' }, `Best: ${best}. Cycle: a skipped day breaks it, pushing does not. Weekly: a missed planned day breaks it.`)),
+    h('section', { class: 'card' }, h('h2', {}, 'Session history'),
+      hist.length ? hist.map(x => h('div', { class: 'row' }, h('span', { class: 'muted' }, x.date), h('b', {}, x.day),
+        h('span', { class: x.kind === 'done' ? 'done' : x.kind === 'skip' ? 'miss' : '' }, x.kind))) : empty('Nothing logged yet.')));
+}
+
+/* ---------- achievements ---------- */
+// [name, how to unlock, test]. Badges are computed from your data, never stored,
+// so they can't get out of sync with the log.
+const perDay = () => state.log.reduce((m, l) => (m[l.date] = (m[l.date] || 0) + 1, m), {});
+const BADGES = [
+  ['First Rep', 'Log your first overload', () => state.log.length >= 1],
+  ['Ten Up', '10 overloads logged', () => state.log.length >= 10],
+  ['Quarter Century', '25 overloads logged', () => state.log.length >= 25],
+  ['Heavy Day', '3 overloads in one day', () => Object.values(perDay()).some(n => n >= 3)],
+  ['Hat-trick', '3 workouts in a row', () => streakInfo().best >= 3],
+  ['On Fire', '7 workouts in a row', () => streakInfo().best >= 7],
+  ['Unstoppable', '15 workouts in a row', () => streakInfo().best >= 15],
+  ['Habit', '30 workouts in a row', () => streakInfo().best >= 30],
+  ['Target Crusher', 'Reach a target weight', () => state.targets.some(t => { const e = findEx(t.exId); return e && e.weight >= t.goal; })],
+];
+const earned = () => BADGES.filter(b => b[2]()).map(b => b[0]);
+
+function celebrate(title, sub = '') {
+  document.body.append(h('div', { class: 'toast', role: 'status' }, h('b', {}, title), sub ? h('span', {}, sub) : ''));
+  setTimeout(() => document.querySelector('.toast')?.remove(), 3200);
+  for (let i = 0; i < 28; i++) {
+    const c = h('i', { class: 'confetti' });
+    c.style.setProperty('--dx', (Math.random() - 0.5) * 360 + 'px');   // CSS variables drive the keyframes
+    c.style.setProperty('--dy', -80 - Math.random() * 200 + 'px');
+    c.style.setProperty('--r', Math.random() * 720 + 'deg');
+    c.style.background = `hsl(${Math.random() * 360} 85% 60%)`;
+    document.body.append(c);
+    setTimeout(() => c.remove(), 1800);
+  }
 }
 
 /* ---------- targets ---------- */
@@ -216,7 +335,7 @@ function viewBackup() {
       try {
         const obj = JSON.parse(rd.result);
         if (!valid(obj)) throw new Error('bad shape');
-        if (confirm('Replace ALL current data with this backup?')) { state = obj; save(); render(); }
+        if (confirm('Replace ALL current data with this backup?')) { state = norm(obj); save(); render(); }
       } catch (e) { alert('That file is not a valid OverloadLog backup.'); }
     };
     rd.readAsText(f);
@@ -238,16 +357,19 @@ function viewBackup() {
 }
 
 /* ---------- shell ---------- */
-const TABS = { routine: ['Routine', viewRoutine], overload: ['Overload', viewOverload],
-  log: ['Log', viewLog], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
+const TABS = { routine: ['Routine', viewRoutine], today: ['Today', viewToday], overload: ['Overload', viewOverload],
+  log: ['Log', viewLog], streaks: ['Streaks', viewStreaks], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
 
 function render() {
   const nav = h('nav', {}, Object.entries(TABS).map(([k, [label]]) =>
-    h('button', { class: 'tab' + (k === tab ? ' active' : ''), onclick: () => { tab = k; render(); } }, label)));
+    h('button', { class: 'tab' + (k === tab ? ' active' : ''), onclick: () => { tab = k; animate = true; render(); } }, label)));
   const old = state.log.length && (!state.lastBackup || (Date.now() - new Date(state.lastBackup)) / 864e5 > 30);
-  document.getElementById('app').replaceChildren(nav,
+  const d = current(), pending = d && d.exercises.length && !sess();
+  document.getElementById('app').replaceChildren(h('div', { class: 'layout' }, nav, h('div', { class: 'content' },
+    pending ? h('p', { class: 'reminder' }, `Reminder: today is ${d.name}. Log it in the Today tab.`) : '',
     old ? h('p', { class: 'warn' }, 'Back up your data: Backup tab, then Export.') : '',
-    TABS[tab][1]());
+    h('div', { class: 'view' + (animate ? ' anim' : '') }, TABS[tab][1]()))));
+  animate = false;
 }
 
 document.getElementById('suggest').append(...SUGGEST.map(s => h('option', { value: s })));

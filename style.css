@@ -22,3 +22,49 @@ button.ghost { background:transparent; color:var(--bad); border-color:var(--bad)
 .warn { background:#fff3cd; color:#664d03; padding:8px 12px; border-radius:8px; }
 .done { color:var(--ok); } .miss { color:var(--bad); }
 .plus { color:var(--ok); font-weight:600; }
+
+/* ===== v2 polish: colour, motion, achievements ===== */
+:root { --accent2:#8b5cf6; }
+body { background:radial-gradient(1200px 500px at 10% -10%, color-mix(in srgb, var(--accent) 18%, transparent), transparent), var(--bg); background-attachment:fixed; }
+h1 { background:linear-gradient(90deg,var(--accent),var(--accent2),#ec4899); -webkit-background-clip:text; background-clip:text; color:transparent; width:fit-content; }
+button { background:linear-gradient(135deg,var(--accent),var(--accent2)); border:0; transition:transform .15s, box-shadow .15s, filter .15s; }
+button:hover { transform:translateY(-1px); box-shadow:0 4px 14px color-mix(in srgb, var(--accent) 45%, transparent); filter:brightness(1.08); }
+button:active { transform:scale(.96); }
+.tab { background:var(--card); border:1px solid var(--line); }
+.tab.active { background:linear-gradient(135deg,var(--accent),var(--accent2)); border:0; }
+button.ghost { background:transparent; border:1px solid var(--bad); }
+input:focus, select:focus { outline:2px solid var(--accent); outline-offset:1px; }
+.card { transition:transform .2s, box-shadow .2s; }
+.card:hover { transform:translateY(-2px); box-shadow:0 6px 20px rgba(0,0,0,.12); }
+
+/* slide-in only when switching tabs (class added by JS) */
+.anim .card, .anim > p { animation:rise .4s cubic-bezier(.2,.8,.2,1) both; }
+.anim > :nth-child(2) { animation-delay:.06s; } .anim > :nth-child(3) { animation-delay:.12s; }
+.anim > :nth-child(4) { animation-delay:.18s; } .anim > :nth-child(n+5) { animation-delay:.24s; }
+@keyframes rise { from { opacity:0; transform:translateX(-24px); } to { opacity:1; transform:none; } }
+
+/* badges */
+.badges { display:flex; gap:8px; flex-wrap:wrap; }
+.badge { display:flex; flex-direction:column; padding:8px 14px; border-radius:12px; border:1px dashed var(--line); color:var(--muted); opacity:.55; filter:grayscale(1); }
+.badge small { font-size:.75rem; }
+.badge.on { background:linear-gradient(135deg,#f59e0b,#ef4444); color:#fff; border:0; opacity:1; filter:none; animation:pop .5s; }
+@keyframes pop { 0% { transform:scale(.6); } 60% { transform:scale(1.12); } 100% { transform:scale(1); } }
+
+/* achievement toast + confetti */
+.toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); z-index:100; display:flex; flex-direction:column; align-items:center; padding:12px 22px; border-radius:14px; color:#fff; background:linear-gradient(135deg,#f59e0b,#ef4444,#8b5cf6); box-shadow:0 10px 30px rgba(0,0,0,.3); animation:toastIn 3.2s ease both; }
+@keyframes toastIn { 0% { transform:translate(-50%,80px); opacity:0; } 12%,85% { transform:translate(-50%,0); opacity:1; } 100% { transform:translate(-50%,40px); opacity:0; } }
+.confetti { position:fixed; left:50%; bottom:60px; width:9px; height:14px; border-radius:2px; z-index:99; pointer-events:none; animation:burst 1.5s ease-out forwards; }
+@keyframes burst { 0% { transform:translate(0,0); opacity:1; } 55% { transform:translate(var(--dx),var(--dy)) rotate(var(--r)); opacity:1; } 100% { transform:translate(var(--dx),calc(var(--dy) + 280px)) rotate(var(--r)); opacity:0; } }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
+
+/* ===== v3: vertical tabs, right-aligned values, streaks ===== */
+body { max-width:980px; }
+.layout { display:grid; grid-template-columns:150px 1fr; gap:16px; margin-top:14px; }
+.layout nav { flex-direction:column; flex-wrap:nowrap; margin:0; position:sticky; top:12px; align-self:start; }
+.content { min-width:0; }
+.tab { text-align:left; }
+.vals { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto; justify-content:flex-end; }
+.reminder { background:color-mix(in srgb, var(--accent) 15%, var(--card)); border-left:4px solid var(--accent); padding:8px 12px; border-radius:8px; }
+.big { font-size:3rem; font-weight:800; line-height:1.1; background:linear-gradient(90deg,#f59e0b,#ef4444); -webkit-background-clip:text; background-clip:text; color:transparent; width:fit-content; }
+@media (max-width:560px) { .layout { grid-template-columns:92px 1fr; gap:8px; } .tab { padding:7px 8px; font-size:.85rem; } }
