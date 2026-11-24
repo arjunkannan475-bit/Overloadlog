@@ -87,8 +87,9 @@ function exRow(e, d) {
     }
   });
   return h('div', { class: 'row' }, h('b', {}, e.name), h('div', { class: 'vals' },
-    num('sets', 1, 20), 'sets', num('repMin', 1, 100), 'to', num('repMax', 1, 100), 'reps',
-    h('span', { class: 'muted' }, `@ ${e.weight} ${state.unit}`),
+    h('span', { class: 'fg' }, 'Sets', num('sets', 1, 20)),
+    h('span', { class: 'fg' }, 'Reps', num('repMin', 1, 100), 'to', num('repMax', 1, 100)),
+    h('span', { class: 'fg' }, 'Weight', h('span', { class: 'wv' }, `${e.weight} ${state.unit}`)),
     h('button', { class: 'ghost', onclick: () => { d.exercises = d.exercises.filter(x => x !== e); save(); render(); } }, 'x')));
 }
 
@@ -107,7 +108,10 @@ function addForm(d) {
     save(); render();
   };
   name.addEventListener('keydown', ev => ev.key === 'Enter' && add());
-  return h('div', { class: 'row' }, name, h('div', { class: 'vals' }, sets, 'sets', min, 'to', max, 'reps @', w, state.unit,
+  return h('div', { class: 'row' }, name, h('div', { class: 'vals' },
+    h('span', { class: 'fg' }, 'Sets', sets),
+    h('span', { class: 'fg' }, 'Reps', min, 'to', max),
+    h('span', { class: 'fg' }, 'Weight', w, state.unit),
     h('button', { onclick: add }, 'Add')));
 }
 
@@ -292,6 +296,73 @@ function celebrate(title, sub = '') {
   }
 }
 
+/* ---------- graphs (plain SVG, no libraries) ---------- */
+const NS = 'http://www.w3.org/2000/svg';
+function svg(tag, p = {}, ...kids) {          // like h(), but for SVG elements
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(p)) el.setAttribute(k, v);
+  el.append(...kids.flat());
+  return el;
+}
+function barChart(data, suffix = '') {        // horizontal bars so long exercise names fit
+  const W = 600, row = 30, L = 150, R = 70, max = Math.max(...data.map(d => d.value), 1);
+  return svg('svg', { viewBox: `0 0 ${W} ${data.length * row + 10}`, class: 'chart', role: 'img' }, data.map((d, i) => {
+    const y = i * row + 5, w = Math.max((W - L - R) * d.value / max, 2);
+    return svg('g', {}, svg('text', { x: L - 8, y: y + 15, class: 'lbl', 'text-anchor': 'end' }, d.label.slice(0, 22)),
+      svg('rect', { x: L, y, width: w, height: row - 10, rx: 4, class: 'bar' }),
+      svg('text', { x: L + w + 6, y: y + 15, class: 'val' }, d.value + suffix));
+  }));
+}
+function lineChart(pts) {                     // pts: [{t: ms, v: number, label: string}]
+  const W = 600, H = 260, L = 48, R = 16, T = 14, B = 30;
+  const vs = pts.map(p => p.v), lo = Math.min(...vs), span = (Math.max(...vs) - lo) || 1;
+  const t0 = pts[0].t, tr = (pts[pts.length - 1].t - t0) || 1;
+  const X = p => L + (p.t - t0) / tr * (W - L - R), Y = p => T + (1 - (p.v - lo) / span) * (H - T - B);
+  const grid = [0, 1, 2, 3].map(i => { const y = T + (1 - i / 3) * (H - T - B);
+    return svg('g', {}, svg('line', { x1: L, x2: W - R, y1: y, y2: y, class: 'grid' }),
+      svg('text', { x: L - 6, y: y + 4, class: 'lbl', 'text-anchor': 'end' }, String(+(lo + span * i / 3).toFixed(1)))); });
+  return svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img' }, grid,
+    svg('polyline', { points: pts.map(p => `${X(p)},${Y(p)}`).join(' '), class: 'line', pathLength: 1 }),
+    pts.map(p => svg('circle', { cx: X(p), cy: Y(p), r: 4, class: 'dot' }, svg('title', {}, `${p.label}: ${p.v} ${state.unit}`))),
+    svg('text', { x: L, y: H - 8, class: 'lbl' }, pts[0].label),
+    svg('text', { x: W - R, y: H - 8, class: 'lbl', 'text-anchor': 'end' }, pts[pts.length - 1].label));
+}
+
+let gKind = 'progress', gEx = null;
+const GRAPHS = { progress: 'Weight over time (one exercise)', count: 'Overloads per exercise',
+  recent: 'Days since last overload', strongest: 'Strongest lifts (current weight)' };
+
+function viewGraphs() {
+  const exs = allExercises();
+  if (!exs.length) return empty('Add exercises in the Routine tab first.');
+  if (!exs.some(e => e.id === gEx)) gEx = exs[0].id;
+  const controls = [h('select', { value: gKind, 'aria-label': 'Graph type',
+    onchange: ev => { gKind = ev.target.value; render(); } }, Object.entries(GRAPHS).map(([k, v]) => h('option', { value: k }, v)))];
+  const logOf = e => state.log.filter(l => l.exId === e.id);
+  let chart, note = '';
+  if (gKind === 'progress') {
+    controls.push(h('select', { value: gEx, 'aria-label': 'Exercise',
+      onchange: ev => { gEx = ev.target.value; render(); } }, exs.map(e => h('option', { value: e.id }, e.name))));
+    const rows = logOf(findEx(gEx));
+    if (rows.length) {
+      const t = d => new Date(d + 'T00:00:00').getTime();
+      chart = lineChart([{ t: t(rows[0].date) - 864e5, v: rows[0].from, label: 'Start' },
+        ...rows.map(l => ({ t: t(l.date), v: l.to, label: l.date }))]);
+    }
+  } else if (gKind === 'count') {
+    chart = barChart(exs.map(e => ({ label: e.name, value: logOf(e).length })).sort((a, b) => b.value - a.value), ' x');
+  } else if (gKind === 'recent') {
+    const data = exs.filter(e => logOf(e).length).map(e => ({ label: e.name,
+      value: Math.round((new Date(today()) - new Date(logOf(e).at(-1).date)) / 864e5) })).sort((a, b) => b.value - a.value);
+    if (data.length) chart = barChart(data, ' d');
+    note = 'Longer bar = longer since you last overloaded it. Exercises never overloaded are left out.';
+  } else {
+    chart = barChart(exs.map(e => ({ label: e.name, value: e.weight })).sort((a, b) => b.value - a.value), ' ' + state.unit);
+  }
+  return h('section', { class: 'card' }, h('h2', {}, GRAPHS[gKind]), h('div', { class: 'row' }, controls),
+    chart || empty('No overload data for this graph yet.'), note ? empty(note) : '');
+}
+
 /* ---------- targets ---------- */
 function status(t) {
   const e = findEx(t.exId);
@@ -358,7 +429,14 @@ function viewBackup() {
 
 /* ---------- shell ---------- */
 const TABS = { routine: ['Routine', viewRoutine], today: ['Today', viewToday], overload: ['Overload', viewOverload],
-  log: ['Log', viewLog], streaks: ['Streaks', viewStreaks], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
+  log: ['Log', viewLog], graphs: ['Graphs', viewGraphs], streaks: ['Streaks', viewStreaks], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
+
+function backupNote() {                       // shown at the bottom, only when your last backup is old
+  return h('div', { class: 'note' },
+    h('div', {}, h('b', {}, 'Back up your data'),
+      h('span', {}, 'It lives only in this browser. Export a copy every few weeks.')),
+    h('button', { onclick: () => { tab = 'backup'; animate = true; render(); } }, 'Open Backup'));
+}
 
 function render() {
   const nav = h('nav', {}, Object.entries(TABS).map(([k, [label]]) =>
@@ -367,8 +445,8 @@ function render() {
   const d = current(), pending = d && d.exercises.length && !sess();
   document.getElementById('app').replaceChildren(h('div', { class: 'layout' }, nav, h('div', { class: 'content' },
     pending ? h('p', { class: 'reminder' }, `Reminder: today is ${d.name}. Log it in the Today tab.`) : '',
-    old ? h('p', { class: 'warn' }, 'Back up your data: Backup tab, then Export.') : '',
-    h('div', { class: 'view' + (animate ? ' anim' : '') }, TABS[tab][1]()))));
+    h('div', { class: 'view' + (animate ? ' anim' : '') }, TABS[tab][1]()),
+    old ? backupNote() : '')));
   animate = false;
 }
 
