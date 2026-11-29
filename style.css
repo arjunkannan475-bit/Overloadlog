@@ -111,3 +111,9 @@ body { max-width:980px; }
 .donut .seg { fill:none; stroke-width:26; animation:segin .8s ease both; }
 .donut .dnum { fill:var(--text); font-size:34px; font-weight:800; }
 @keyframes segin { from { opacity:0; } }
+
+/* ===== v8: saved exercises show sets/reps as plain text (still editable on click) ===== */
+.fg input.plain { width:3ch; min-width:0; padding:2px 0; border:0; border-bottom:1px solid transparent; border-radius:0; background:transparent; color:var(--text); font-weight:600; text-align:left; -moz-appearance:textfield; appearance:textfield; }
+.fg input.plain::-webkit-outer-spin-button, .fg input.plain::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+.fg input.plain:hover { border-bottom-color:var(--line); }
+.fg input.plain:focus { border-bottom-color:var(--accent); outline:0; }

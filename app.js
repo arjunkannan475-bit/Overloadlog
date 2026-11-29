@@ -82,7 +82,7 @@ function viewSetup() {
 
 function exRow(e, d) {
   const num = (k, lo, hi) => h('input', {
-    type: 'number', min: lo, max: hi, value: e[k], 'aria-label': k,
+    type: 'number', min: lo, max: hi, value: e[k], 'aria-label': k, class: 'plain',
     onchange: ev => {
       e[k] = clamp(ev.target.value, lo, hi); ev.target.value = e[k];
       if (e.repMax < e.repMin) { e.repMax = e.repMin; save(); render(); } else save();
