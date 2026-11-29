@@ -179,21 +179,6 @@ function viewOverload() {
 }
 
 /* ---------- achievement log ---------- */
-function viewLog() {
-  const got = earned();
-  const badges = h('section', { class: 'card' }, h('h2', {}, `Badges (${got.length}/${BADGES.length})`),
-    h('div', { class: 'badges' }, BADGES.map(([n, d]) =>
-      h('div', { class: 'badge' + (got.includes(n) ? ' on' : '') }, h('b', {}, n), h('small', {}, d)))));
-  if (!state.log.length) return h('div', {}, badges, empty('No overloads yet. Hit "Overload" on the Overload tab.'));
-  const days = new Set(state.log.map(l => l.date)).size;
-  return h('div', {}, badges, h('section', { class: 'card' },
-    h('h2', {}, `${state.log.length} overloads on ${days} days`),
-    [...state.log].reverse().map(l => h('div', { class: 'row' },
-      h('span', { class: 'muted' }, l.date), h('b', {}, l.name),
-      h('span', {}, `${l.from} -> ${l.to} ${state.unit}`),
-      h('span', { class: 'plus' }, `+${+(l.to - l.from).toFixed(2)}`)))));
-}
-
 /* ---------- today, sessions, streaks ---------- */
 // A "session" is one logged action for a calendar day: done, skip or push.
 const fmt = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
@@ -265,22 +250,75 @@ function viewStreaks() {
         h('span', { class: x.kind === 'done' ? 'done' : x.kind === 'skip' ? 'miss' : '' }, x.kind))) : empty('Nothing logged yet.')));
 }
 
-/* ---------- achievements ---------- */
-// [name, how to unlock, test]. Badges are computed from your data, never stored,
-// so they can't get out of sync with the log.
-const perDay = () => state.log.reduce((m, l) => (m[l.date] = (m[l.date] || 0) + 1, m), {});
-const BADGES = [
-  ['First Rep', 'Log your first overload', () => state.log.length >= 1],
-  ['Ten Up', '10 overloads logged', () => state.log.length >= 10],
-  ['Quarter Century', '25 overloads logged', () => state.log.length >= 25],
-  ['Heavy Day', '3 overloads in one day', () => Object.values(perDay()).some(n => n >= 3)],
-  ['Hat-trick', '3 workouts in a row', () => streakInfo().best >= 3],
-  ['On Fire', '7 workouts in a row', () => streakInfo().best >= 7],
-  ['Unstoppable', '15 workouts in a row', () => streakInfo().best >= 15],
-  ['Habit', '30 workouts in a row', () => streakInfo().best >= 30],
-  ['Target Crusher', 'Reach a target weight', () => state.targets.some(t => { const e = findEx(t.exId); return e && e.weight >= t.goal; })],
+/* ---------- milestones: badges with 6 levels ---------- */
+// A badge's level is computed from your data each time (never stored), so it always matches your history.
+const LEVELS = ['Amateur', 'Rookie', 'Intermediate', 'Advanced', 'Elite', 'Legend'];
+const lvl = (v, th) => th.filter(t => v >= t).length - 1;          // -1 = locked
+const EXTH = [1, 5, 10, 20, 40, 80];                               // thresholds for a single exercise
+const CATS = [
+  { id: 'Overloads', unit: 'overloads', th: [1, 10, 25, 50, 100, 250], val: () => state.log.length, inside: true },
+  { id: 'Training days', unit: 'days', th: [1, 5, 15, 30, 60, 100], val: () => new Set(state.log.map(l => l.date)).size },
+  { id: 'Weight gained', unit: '#', th: [5, 25, 50, 100, 250, 500], val: () => Math.round(state.log.reduce((a, l) => a + (l.to - l.from), 0) * 10) / 10 },
+  { id: 'Workout streak', unit: 'in a row', th: [3, 7, 15, 30, 60, 100], val: () => streakInfo().best },
+  { id: 'Targets hit', unit: 'targets', th: [1, 3, 5, 10, 20, 40], val: () => state.targets.filter(t => { const e = findEx(t.exId); return e && e.weight >= t.goal; }).length },
+  { id: 'Workouts done', unit: 'workouts', th: [1, 10, 25, 50, 100, 200], val: () => state.sessions.filter(x => x.kind === 'done' && x.work).length },
 ];
-const earned = () => BADGES.filter(b => b[2]()).map(b => b[0]);
+const uni = c => (c.unit === '#' ? state.unit : c.unit);
+const earned = () => CATS.map(c => [c, lvl(c.val(), c.th)]).filter(([, l]) => l >= 0).map(([c, l]) => `${c.id}: ${LEVELS[l]}`);
+
+function exGroups() {   // overload history grouped by exercise NAME, read from the log, so it survives routine edits
+  const m = new Map();
+  for (const l of state.log) {
+    const k = l.name.trim().toLowerCase(), g = m.get(k) || { key: k, name: l.name, rows: [] };
+    g.name = l.name; g.rows.push(l); m.set(k, g);
+  }
+  return [...m.values()].sort((a, b) => b.rows.length - a.rows.length);
+}
+
+function mBadge(title, value, th, unit, onclick, sub = '') {
+  const l = lvl(value, th);
+  return h('button', { type: 'button', class: 'mb ' + (l < 0 ? 'lvx' : 'lv' + l), onclick },
+    h('small', {}, title), h('span', { class: 'mnum' }, String(value)),
+    h('span', { class: 'mlv' }, l < 0 ? 'Locked' : LEVELS[l]), sub ? h('small', {}, sub) : '');
+}
+
+function ladder(value, th, unit) {
+  const l = lvl(value, th), nxt = th[l + 1], base = l < 0 ? 0 : th[l];
+  const fill = h('i'); fill.style.width = (nxt === undefined ? 100 : Math.round((value - base) / (nxt - base) * 100)) + '%';
+  return h('div', {},
+    nxt === undefined ? h('p', { class: 'done' }, 'Max level reached') :
+      h('p', {}, `Next: ${LEVELS[l + 1]} at ${nxt} ${unit} (${+(nxt - value).toFixed(2)} to go)`),
+    h('div', { class: 'bar2' }, fill),
+    LEVELS.map((n, i) => h('div', { class: 'row' }, h('span', { class: 'dotl lv' + i }), h('b', {}, n),
+      h('span', {}, `${th[i]} ${unit}`), l >= i ? h('span', { class: 'done' }, 'reached') : '')));
+}
+
+let mOpen = null;
+function viewMilestones() {
+  const open = id => () => { mOpen = id; animate = false; render(); };
+  const out = [h('div', { class: 'mgrid' }, CATS.map(c => mBadge(c.id, c.val(), c.th, uni(c), open(c.id))))];
+  const cat = CATS.find(c => c.id === mOpen), groups = exGroups();
+  if (cat) {
+    out.push(h('section', { class: 'card' }, h('h2', {}, cat.id), ladder(cat.val(), cat.th, uni(cat))));
+    if (cat.inside) {
+      out.push(h('section', { class: 'card' }, h('h2', {}, 'Inside: each exercise'),
+        groups.length ? h('div', { class: 'mgrid' }, groups.map(g => mBadge(g.name, g.rows.length, EXTH, 'overloads', open('ex:' + g.key),
+          allExercises().some(e => e.name.trim().toLowerCase() === g.key) ? '' : 'not in routine'))) : empty('No overloads yet.')));
+      out.push(h('section', { class: 'card' }, h('h2', {}, 'Recent overloads'),
+        state.log.length ? [...state.log].reverse().slice(0, 15).map(l => h('div', { class: 'row' }, h('span', { class: 'muted' }, l.date),
+          h('b', {}, l.name), h('span', {}, `${l.from} -> ${l.to} ${state.unit}`))) : empty('Nothing yet.')));
+    }
+  } else if (mOpen && mOpen.startsWith('ex:')) {
+    const g = groups.find(x => 'ex:' + x.key === mOpen);
+    if (g) out.push(h('section', { class: 'card' },
+      h('button', { class: 'ghost', onclick: open('Overloads') }, 'Back to Overloads'), h('h2', {}, g.name),
+      h('p', { class: 'muted' }, `Total gained: ${+g.rows.reduce((a, l) => a + (l.to - l.from), 0).toFixed(2)} ${state.unit}. History is kept even if you remove this exercise from your routine.`),
+      ladder(g.rows.length, EXTH, 'overloads'),
+      h('h2', {}, 'History'), [...g.rows].reverse().map(l => h('div', { class: 'row' }, h('span', { class: 'muted' }, l.date),
+        h('span', {}, `${l.from} -> ${l.to} ${state.unit}`), h('span', { class: 'plus' }, `+${+(l.to - l.from).toFixed(2)}`)))));
+  } else out.push(empty('Tap a badge to see its next level. Open Overloads to go inside each exercise.'));
+  return h('div', {}, out);
+}
 
 function celebrate(title, sub = '') {
   document.body.append(h('div', { class: 'toast', role: 'status' }, h('b', {}, title), sub ? h('span', {}, sub) : ''));
@@ -429,7 +467,7 @@ function viewBackup() {
 
 /* ---------- shell ---------- */
 const TABS = { routine: ['Routine', viewRoutine], today: ['Today', viewToday], overload: ['Overload', viewOverload],
-  log: ['Log', viewLog], graphs: ['Graphs', viewGraphs], streaks: ['Streaks', viewStreaks], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
+  log: ['Milestones', viewMilestones], graphs: ['Graphs', viewGraphs], streaks: ['Streaks', viewStreaks], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
 
 function backupNote() {                       // shown at the bottom, only when your last backup is old
   return h('div', { class: 'note' },
