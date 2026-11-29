@@ -97,22 +97,17 @@ body { max-width:980px; }
 .lv0 { --c:#a8a29e; } .lv1 { --c:#22c55e; } .lv2 { --c:#3b82f6; } .lv3 { --c:#a855f7; } .lv4 { --c:#f97316; } .lv5 { --c:#fbbf24; }
 .lvx { --c:#64748b; opacity:.55; filter:grayscale(1); box-shadow:none; }
 .lv1, .lv2 { animation:glow 2.4s ease-in-out infinite; }
-.lv3::before, .lv5::after { content:'\26A1'; position:absolute; top:-14px; left:8px; font-size:1.3rem; animation:zap 1.6s infinite; }
-.lv4::before, .lv5::before { content:'\1F525'; position:absolute; top:-16px; right:8px; font-size:1.4rem; animation:flick .5s ease-in-out infinite alternate; }
 .lv5 { animation:glow 1.4s ease-in-out infinite; }
 @keyframes glow { 50% { box-shadow:0 0 24px color-mix(in srgb, var(--c) 75%, transparent); } }
-@keyframes zap { 0%,70%,100% { opacity:0; transform:scale(.6); } 75%,85% { opacity:1; transform:scale(1.2) rotate(-8deg); } 80% { opacity:.2; } }
-@keyframes flick { from { transform:translateY(0) scale(1) rotate(-4deg); } to { transform:translateY(-4px) scale(1.18) rotate(4deg); } }
 .dotl { width:12px; height:12px; border-radius:50%; background:var(--c); display:inline-block; }
 .bar2 { height:8px; border-radius:6px; background:var(--line); overflow:hidden; margin:6px 0 12px; }
 .bar2 i { display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--accent2)); transition:width .6s; }
 
-.man { width:100%; max-width:460px; display:block; margin:8px auto; }
-.man .base { fill:var(--line); }
-.man .mus { fill:color-mix(in srgb, var(--muted) 28%, transparent); stroke:var(--card); stroke-width:1; transition:fill .25s; }
-.man .mus.p { fill:#ef4444; } .man .mus.s { fill:#facc15; }
-.man.edit .mus { cursor:pointer; } .man.edit .mus:hover { stroke:var(--text); }
-.man .cap { fill:var(--muted); font-size:11px; text-anchor:middle; }
-.legend { display:flex; gap:14px; font-size:.9rem; color:var(--muted); }
-.sw { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
-.sw.p { background:#ef4444; } .sw.s { background:#facc15; }
+/* ===== v7: progress doughnut ===== */
+.dwrap { display:flex; gap:24px; align-items:center; flex-wrap:wrap; }
+.dleg { flex:1 1 220px; }
+.donut { width:220px; flex:none; }
+.donut .ring { fill:none; stroke:var(--line); stroke-width:26; }
+.donut .seg { fill:none; stroke-width:26; animation:segin .8s ease both; }
+.donut .dnum { fill:var(--text); font-size:34px; font-weight:800; }
+@keyframes segin { from { opacity:0; } }

@@ -26,9 +26,11 @@ function h(tag, p = {}, ...kids) {            // tiny element builder
 const empty = msg => h('p', { class: 'muted' }, msg);
 
 /* ---------- storage ---------- */
-const fresh = () => ({ v: 1, unit: 'kg', routine: null, log: [], targets: [], sessions: [], lastBackup: null });
+const fresh = () => ({ v: 1, unit: 'kg', routine: null, log: [], targets: [], sessions: [], work: [], groups: {}, lastBackup: null });
 function norm(s) {                           // fills in fields older saves/backups don't have
   s.sessions = Array.isArray(s.sessions) ? s.sessions : [];
+  s.work = Array.isArray(s.work) ? s.work : [];
+  s.groups = s.groups && typeof s.groups === 'object' ? s.groups : {};
   if (s.routine && s.routine.type === 'cycle') s.routine.pos = Number.isInteger(s.routine.pos) ? s.routine.pos : 0;
   return s;
 }
@@ -192,9 +194,9 @@ function current() {                          // the workout scheduled for today
   return r.days.find(d => d.weekday === weekdayOf(today())) || null;       // weekly: missed days just lapse
 }
 
-function logSession(kind) {
-  const d = current(), r = state.routine, before = earned();
-  state.sessions.push({ date: today(), day: d ? d.name : 'Rest', kind, work: !!(d && d.exercises.length) });
+function logSession(kind, d = current()) {
+  const r = state.routine, before = earned();
+  state.sessions.push({ date: today(), day: d ? d.name : 'Rest', di: d ? r.days.indexOf(d) : -1, kind, work: !!(d && d.exercises.length) });
   if (r.type === 'cycle' && kind !== 'push') r.pos = (r.pos + 1) % r.days.length;   // push keeps today's day for tomorrow
   save(); render();
   if (kind !== 'done') return;
@@ -219,24 +221,47 @@ function streakInfo() {                       // build a list of 1 (done) / 0 (m
   return { cur: run, best };
 }
 
+const todayDay = () => { const s = sess(), r = state.routine; return s && r.days[s.di] ? r.days[s.di] : current(); };
+
+function logWork(e, sets, reps, w) {          // one check-in for one exercise
+  const d = todayDay(), first = !sess();
+  sets = clamp(sets, 1, 50); reps = clamp(reps, 1, 200); w = wt(w);
+  const up = w > e.weight;
+  if (up) state.log.push({ id: uid(), exId: e.id, name: e.name, from: e.weight, to: w, date: today() });
+  e.weight = w;                               // the weight may also go DOWN; it just becomes your current weight
+  state.work.push({ id: uid(), date: today(), exId: e.id, name: e.name, sets, reps, weight: w });
+  if (first) logSession('done', d);           // logging any exercise marks the day done and feeds the streak
+  else { save(); render(); if (up) celebrate('Overload!', `${e.name} up to ${w} ${state.unit}`); }
+}
+
+function exLogRow(e) {
+  const sets = h('input', { type: 'number', min: 1, max: 50, value: e.sets });
+  const reps = h('input', { type: 'number', min: 1, max: 200, value: e.repMax });
+  const w = h('input', { type: 'number', min: 0, step: 'any', value: e.weight });
+  const did = state.work.filter(x => x.exId === e.id && x.date === today()).reduce((a, x) => a + x.sets, 0);
+  return h('div', { class: 'row' }, h('b', {}, e.name),
+    h('div', { class: 'vals' }, did ? h('span', { class: 'done' }, `${did} sets logged`) : '',
+      h('span', { class: 'fg' }, 'Sets', sets), h('span', { class: 'fg' }, 'Reps', reps),
+      h('span', { class: 'fg' }, 'Weight', w, state.unit),
+      h('button', { onclick: () => logWork(e, sets.value, reps.value, w.value) }, 'Log')));
+}
+
 function viewToday() {
   const r = state.routine;
   if (!r) return empty('Create a routine first.');
-  const d = current(), s = sess(), work = d && d.exercises.length;
+  const s = sess(), d = todayDay(), work = d && d.exercises.length;
   const next = r.type === 'cycle' ? ` Next up: ${r.days[r.pos % r.days.length].name}.` : '';
-  let actions;
-  if (s) actions = h('p', { class: 'done' }, `Logged today: ${s.kind}.${next}`);
-  else if (r.type === 'cycle') actions = h('div', { class: 'row' },
-    h('button', { onclick: () => logSession('done') }, work ? 'Mark done' : 'Rest day done'),
-    h('button', { onclick: () => logSession('push') }, 'Push to next day'),
-    h('button', { class: 'ghost', onclick: () => logSession('skip') }, 'Skip day'));
-  else actions = d ? h('button', { onclick: () => logSession('done') }, 'Mark done')
-                   : empty('Nothing scheduled today. In weekly routines, missed days are simply skipped.');
+  const extra = [];
+  if (s) extra.push(h('p', { class: 'done' }, s.kind === 'done' ? `Day done.${next}` : `Logged today: ${s.kind}.${next}`));
+  else if (r.type === 'cycle') extra.push(h('div', { class: 'row' },
+    work ? '' : h('button', { onclick: () => logSession('done', d) }, 'Rest day done'),
+    h('button', { onclick: () => logSession('push', d) }, 'Push to next day'),
+    h('button', { class: 'ghost', onclick: () => logSession('skip', d) }, 'Skip day')));
+  else if (!d) extra.push(empty('Nothing scheduled today. In weekly routines, missed days are simply skipped.'));
+  const show = work && (!s || s.kind === 'done');
   return h('section', { class: 'card' }, h('h2', {}, `Today: ${d ? d.name : 'Rest day'}`),
-    h('p', { class: 'muted' }, `Current streak: ${streakInfo().cur}`),
-    work ? d.exercises.map(e => h('div', { class: 'row' }, h('b', {}, e.name),
-      h('span', {}, `${e.sets} x ${e.repMin}-${e.repMax} @ ${e.weight} ${state.unit}`))) : empty('No exercises today.'),
-    actions);
+    h('p', { class: 'muted' }, `Streak: ${streakInfo().cur}. Log any exercise and the day counts as done. Weight can go down too.`),
+    show ? d.exercises.map(exLogRow) : '', extra);
 }
 
 function viewStreaks() {
@@ -401,6 +426,59 @@ function viewGraphs() {
     chart || empty('No overload data for this graph yet.'), note ? empty(note) : '');
 }
 
+/* ---------- progress: sets per muscle group ---------- */
+const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core'];
+const PAL = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899', '#84cc16', '#06b6d4'];
+const GDICT = [   // name pattern -> muscle group; first match wins
+  [/romanian|rdl|stiff.?leg|leg curl|hamstring/, 'Hamstrings'], [/hip thrust|glute/, 'Glutes'],
+  [/squat|lunge|leg press|leg extension/, 'Quads'], [/calf/, 'Calves'], [/deadlift/, 'Back'], [/curl/, 'Biceps'],
+  [/incline|bench|chest|push.?up|fly|flye|pec/, 'Chest'], [/dip|tricep|pushdown|skull|extension/, 'Triceps'],
+  [/shoulder|overhead press|military|lateral|front raise|face pull|rear delt|shrug/, 'Shoulders'],
+  [/pull.?up|chin.?up|pulldown|row|\blat\b/, 'Back'], [/crunch|sit.?up|plank|leg raise|\bab/, 'Core']];
+function groupOf(name) {                      // your choice wins, then the keyword guess, else null (ask the user)
+  const k = name.trim().toLowerCase(), o = state.groups[k];
+  if (GROUPS.includes(o)) return o;
+  const m = GDICT.find(d => d[0].test(k));
+  return m ? m[1] : null;
+}
+function doughnut(items, total) {             // a ring made of circles; stroke-dasharray sets each slice's length
+  const R = 70, C = 2 * Math.PI * R; let off = 0;
+  return svg('svg', { viewBox: '0 0 200 200', class: 'donut', role: 'img' }, svg('circle', { cx: 100, cy: 100, r: R, class: 'ring' }),
+    items.map(it => { const len = C * it.sets / total;
+      const el = svg('circle', { cx: 100, cy: 100, r: R, class: 'seg', stroke: it.color, 'stroke-dasharray': `${len} ${C - len}`,
+        'stroke-dashoffset': -off, transform: 'rotate(-90 100 100)' }, svg('title', {}, `${it.name}: ${it.sets} sets`));
+      off += len; return el; }),
+    svg('text', { x: 100, y: 102, class: 'dnum', 'text-anchor': 'middle' }, String(total)),
+    svg('text', { x: 100, y: 120, class: 'lbl', 'text-anchor': 'middle' }, 'sets'));
+}
+let pRange = 'week';
+function viewProgress() {
+  const from = pRange === 'total' ? '' : addDays(today(), pRange === 'week' ? -6 : -29);
+  const rows = state.work.filter(x => x.date >= from), by = {}, un = new Map();
+  for (const x of rows) {
+    const g = groupOf(x.name), k = x.name.trim().toLowerCase();
+    if (!g) un.set(k, x.name);
+    by[g || 'Unassigned'] = (by[g || 'Unassigned'] || 0) + x.sets;
+  }
+  const total = Object.values(by).reduce((a, b) => a + b, 0);
+  const items = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([name, sets]) =>
+    ({ name, sets, color: name === 'Unassigned' ? '#94a3b8' : PAL[GROUPS.indexOf(name)] }));
+  const days = new Set(rows.map(x => x.date)).size, ups = state.log.filter(l => l.date >= from).length;
+  const tabs = h('div', { class: 'row' }, [['week', 'Weekly'], ['month', 'Monthly'], ['total', 'Total']].map(([k, n]) =>
+    h('button', { class: 'tab' + (k === pRange ? ' active' : ''), onclick: () => { pRange = k; animate = false; render(); } }, n)));
+  const legend = items.map(it => { const sw = h('i', { class: 'sw' }); sw.style.background = it.color;
+    return h('div', { class: 'row' }, sw, h('b', {}, it.name), h('span', {}, `${it.sets} sets`), h('span', { class: 'muted' }, Math.round(it.sets / total * 100) + '%')); });
+  return h('div', {}, tabs, h('section', { class: 'card' },
+    h('h2', {}, `${total} sets, ${days} training days, ${ups} overloads`),
+    total ? h('div', { class: 'dwrap' }, doughnut(items, total), h('div', { class: 'dleg' }, legend))
+          : empty('No sets logged in this period. Log exercises in the Today tab.')),
+    un.size ? h('section', { class: 'card' }, h('h2', {}, 'Which muscle group?'),
+      h('p', { class: 'muted' }, 'I could not guess these. Pick one and they will be counted from now on.'),
+      [...un].map(([k, n]) => h('div', { class: 'row' }, h('b', {}, n),
+        h('select', { value: '', onchange: ev => { state.groups[k] = ev.target.value; save(); render(); } },
+          h('option', { value: '', disabled: true }, 'Choose group'), GROUPS.map(g => h('option', { value: g }, g)))))) : '');
+}
+
 /* ---------- targets ---------- */
 function status(t) {
   const e = findEx(t.exId);
@@ -467,7 +545,7 @@ function viewBackup() {
 
 /* ---------- shell ---------- */
 const TABS = { routine: ['Routine', viewRoutine], today: ['Today', viewToday], overload: ['Overload', viewOverload],
-  log: ['Milestones', viewMilestones], graphs: ['Graphs', viewGraphs], streaks: ['Streaks', viewStreaks], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
+  log: ['Milestones', viewMilestones], progress: ['Progress', viewProgress], graphs: ['Graphs', viewGraphs], streaks: ['Streaks', viewStreaks], targets: ['Targets', viewTargets], backup: ['Backup', viewBackup] };
 
 function backupNote() {                       // shown at the bottom, only when your last backup is old
   return h('div', { class: 'note' },
