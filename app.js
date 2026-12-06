@@ -66,7 +66,9 @@ const ICONS = {
   search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'm21 21-4.35-4.35'],
   trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6', 'M10 11v6', 'M14 11v6'],
   info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 16v-4', 'M12 8h.01'],
-  arrowLeft: ['M19 12H5', 'm12 19-7-7 7-7']
+  arrowLeft: ['M19 12H5', 'm12 19-7-7 7-7'],
+  history: ['M3 12a9 9 0 1 0 2.6-6.4', 'M3 3v5h5', 'M12 7v5l3 2'],
+  edit: ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z']
 };
 
 /* ---------- small helpers ---------- */
@@ -172,6 +174,15 @@ function save() {
 
 const allExercises = () => (state.routine ? state.routine.days.flatMap(d => d.exercises) : []);
 const findEx = id => allExercises().find(e => e.id === id);
+const findExByName = name => {
+  const n = String(name || '').trim().toLowerCase();
+  if (!n) return null;
+  const d = todayDay();
+  const todayMatch = d && d.exercises.find(e => e.name.trim().toLowerCase() === n);
+  return todayMatch || allExercises().find(e => e.name.trim().toLowerCase() === n);
+};
+const sessionOn = ds => state.sessions.find(x => x.date === ds);
+const workOn = ds => state.work.filter(x => x.date === ds);
 const isOverload = l => l.from > 0;
 
 /* ---------- theme ---------- */
@@ -677,12 +688,185 @@ function logWork(e, sets, reps, w) {
   if (up) state.log.push({ id: uid(), exId: e.id, name: e.name, from: e.weight, to: w, date: today(), initial: e.weight === 0 });
   e.weight = w;
   state.work.push({ id: uid(), date: today(), exId: e.id, name: e.name, sets, reps, weight: w });
-  if (first) logSession('done', d);
-  else {
+  if (first) {
+    logSession('done', d);
+    const s = sess();
+    if (s) { s.auto = true; save(); }
+  } else {
     save(); render();
     if (up) celebrate('Overload!', e.name + ' up to ' + w + ' ' + state.unit);
     else toast('Set logged', e.name + ' · ' + sets + ' × ' + reps + ' @ ' + w + ' ' + state.unit, 'ok', 'check');
   }
+}
+
+/* Session edits touch state.work only — never the routine template. */
+function ensureSessionForWork(d = todayDay()) {
+  const r = state.routine;
+  const s = sess();
+  if (s) {
+    const wasPush = s.kind === 'push';
+    if (s.kind !== 'done') s.kind = 'done';
+    s.work = true;
+    if (wasPush) {
+      s.wasPush = true;
+      if (r && r.type === 'cycle' && r.days.length) r.pos = ((r.pos || 0) + 1) % r.days.length;
+    }
+    if (!s.day || s.day === 'Rest') s.day = d ? d.name : 'Freestyle';
+    return;
+  }
+  state.sessions.push({
+    date: today(), day: d ? d.name : 'Freestyle',
+    di: (r && d) ? r.days.indexOf(d) : -1, kind: 'done', work: true, auto: true
+  });
+  if (r && r.type === 'cycle' && r.days.length) r.pos = ((r.pos || 0) + 1) % r.days.length;
+}
+
+function addWorkEntry(data) {
+  const name = String(data.name || '').trim().slice(0, 40);
+  if (!name) return false;
+  const sets = clamp(data.sets, 1, 50);
+  const reps = clamp(data.reps, 1, 200);
+  const weight = wt(data.weight);
+  const linked = findExByName(name);
+  state.work.push({
+    id: uid(), date: today(),
+    exId: linked ? linked.id : 'custom-' + uid(),
+    name, sets, reps, weight, custom: !linked
+  });
+  ensureSessionForWork();
+  save(); render();
+  toast('Added to today', name + ' · ' + sets + ' × ' + reps + ' @ ' + weight + ' ' + state.unit, 'ok', 'check');
+  return true;
+}
+
+function updateWorkEntry(id, data) {
+  const w = state.work.find(x => x.id === id);
+  if (!w) return;
+  const name = String(data.name || '').trim().slice(0, 40);
+  if (name) w.name = name;
+  w.sets = clamp(data.sets, 1, 50);
+  w.reps = clamp(data.reps, 1, 200);
+  w.weight = wt(data.weight);
+  save(); render();
+  toast('Session updated', w.name + ' · ' + w.sets + ' × ' + w.reps + ' @ ' + w.weight + ' ' + state.unit, 'ok', 'check');
+}
+
+function removeWorkEntry(id) {
+  const i = state.work.findIndex(x => x.id === id);
+  if (i < 0) return;
+  const [w] = state.work.splice(i, 1);
+  // If the session editor created today's session and the last entry is gone,
+  // put the day back exactly how it was (including the routine position).
+  if (w.date === today() && !workOn(today()).length) {
+    const s = sess();
+    if (s && s.auto) {
+      if (state.routine && state.routine.type === 'cycle' && s.di >= 0) state.routine.pos = s.di;
+      state.sessions = state.sessions.filter(x => x !== s);
+    } else if (s) {
+      s.work = false;
+      if (s.wasPush) {
+        s.kind = 'push';
+        delete s.wasPush;
+        if (state.routine && state.routine.type === 'cycle' && s.di >= 0) state.routine.pos = s.di;
+      }
+    }
+  }
+  save(); render();
+  toast('Removed from session', w.name + ' no longer counts today.', 'ok', 'trash');
+}
+
+/* Add/edit dialog for the actual session log. */
+let workDialog = null, workForm = null, workTitle = null, workSub = null;
+let workName = null, workSets = null, workReps = null, workWeight = null, workUnit = null, workDelete = null;
+let workEditId = null;
+
+function buildWorkDialog() {
+  workName = h('input', { type: 'text', maxlength: 40, placeholder: 'e.g. Incline Dumbbell Press', 'aria-label': 'Exercise name', list: 'suggest' });
+  workSets = h('input', { type: 'number', min: 1, max: 50, value: 3, 'aria-label': 'Sets' });
+  workReps = h('input', { type: 'number', min: 1, max: 200, value: 10, 'aria-label': 'Reps' });
+  workWeight = h('input', { type: 'number', min: 0, step: 'any', value: 0, 'aria-label': 'Weight' });
+  workUnit = h('span', {}, ' (' + state.unit + ')');
+  workTitle = h('h2', { id: 'workTitle' }, 'Add exercise');
+  workSub = h('p', { class: 'muted small' }, '');
+  workDelete = h('button', { class: 'ghost', type: 'button', onclick: deleteWorkFromDialog }, icon('trash', 15), ' Delete');
+  workForm = h('form', { class: 'sheet-body', onsubmit: ev => { ev.preventDefault(); submitWorkDialog(); } },
+    h('label', {}, 'Exercise name', workName),
+    h('div', { class: 'form-grid' },
+      h('label', {}, 'Sets', workSets),
+      h('label', {}, 'Reps', workReps),
+      h('label', {}, 'Weight', workUnit, workWeight)),
+    h('p', { class: 'muted small' }, 'Changes today\'s session only. Your routine, exercise order and overload history stay untouched.'),
+    h('div', { class: 'dialog-actions' }, workDelete, h('span', { class: 'spacer' }),
+      h('button', { class: 'btn-soft', type: 'button', onclick: () => workDialog.close() }, 'Cancel'),
+      h('button', { type: 'submit' }, 'Save')));
+  workDialog = h('dialog', { class: 'modal', 'aria-labelledby': 'workTitle' },
+    h('div', { class: 'sheet-head' }, h('div', {}, workTitle, workSub),
+      h('button', { class: 'modal-close', type: 'button', 'aria-label': 'Close', onclick: () => workDialog.close() }, icon('x', 16))),
+    workForm);
+  workDialog.addEventListener('close', () => { workEditId = null; });
+  document.body.append(workDialog);
+}
+
+function openWorkDialog(id = null) {
+  if (!workDialog) buildWorkDialog();
+  workEditId = id || null;
+  const w = id ? state.work.find(x => x.id === id) : null;
+  workTitle.textContent = w ? 'Edit session entry' : 'Add exercise';
+  workSub.textContent = w ? 'Correct what you actually did. Your routine stays the same.' : 'Record something you did today, even if it is not in the plan.';
+  workName.value = w ? w.name : '';
+  workSets.value = w ? w.sets : 3;
+  workReps.value = w ? w.reps : 10;
+  workWeight.value = w ? w.weight : 0;
+  workUnit.textContent = ' (' + state.unit + ')';
+  workDelete.hidden = !w;
+  workDialog.showModal();
+  workName.focus();
+  workName.select();
+}
+
+function submitWorkDialog() {
+  const name = workName.value.trim();
+  if (!name) {
+    workName.focus();
+    toast('Name needed', 'Give the exercise a name first.', 'warn', 'info');
+    return;
+  }
+  const data = { name, sets: workSets.value, reps: workReps.value, weight: workWeight.value };
+  const editing = workEditId;
+  workDialog.close();
+  if (editing) updateWorkEntry(editing, data);
+  else addWorkEntry(data);
+}
+
+function deleteWorkFromDialog() {
+  const id = workEditId;
+  const w = state.work.find(x => x.id === id);
+  if (!w) return;
+  if (!confirm('Remove "' + w.name + '" from your session log? Your routine will not change.')) return;
+  workDialog.close();
+  removeWorkEntry(id);
+}
+
+function sessionCard() {
+  const entries = workOn(today());
+  const total = entries.reduce((a, x) => a + x.sets, 0);
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-head' },
+      h('div', {},
+        h('h2', {}, 'Today\'s session'),
+        h('p', { class: 'muted' }, entries.length
+          ? total + ' sets logged. Edit anything that does not match what you actually did.'
+          : 'Add exercises you did, even if they are not in the plan.')),
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => openWorkDialog() }, icon('plus', 16), ' Add exercise')),
+    entries.length
+      ? entries.map(w => h('div', { class: 'row session-row' },
+          h('div', { class: 'session-name' },
+            h('b', {}, w.name),
+            h('span', { class: 'muted small' }, w.sets + ' × ' + w.reps + ' @ ' + w.weight + ' ' + state.unit)),
+          h('span', { class: 'pill accent' }, (w.sets * w.reps) + ' reps'),
+          h('button', { class: 'btn-soft btn-sm', type: 'button', 'aria-label': 'Edit ' + w.name, onclick: () => openWorkDialog(w.id) }, icon('edit', 15), ' Edit')))
+      : empty('Nothing logged yet today.'),
+    h('p', { class: 'muted small section-gap' }, 'Edits here update today\'s log only — your routine and past overload history stay unchanged.'));
 }
 
 function exLogRow(e) {
@@ -736,7 +920,7 @@ function viewToday() {
   const setsWeek = state.work.filter(x => x.date >= ws).reduce((a, x) => a + x.sets, 0);
   const upsWeek = state.log.filter(x => x.date >= ws && isOverload(x)).length;
   const planned = d ? d.exercises.reduce((a, e) => a + e.sets, 0) : 0;
-  const doneSets = d ? state.work.filter(x => x.date === today() && d.exercises.some(e => e.id === x.exId)).reduce((a, x) => a + x.sets, 0) : 0;
+  const doneSets = state.work.filter(x => x.date === today()).reduce((a, x) => a + x.sets, 0);
   const pct = planned ? Math.min(100, Math.round(doneSets / planned * 100)) : 0;
   const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   const next = r.type === 'cycle' && r.days.length ? r.days[(r.pos || 0) % r.days.length].name : '';
@@ -784,6 +968,7 @@ function viewToday() {
       show ? d.exercises.map(exLogRow) : '',
       extra,
       work ? h('p', { class: 'muted small section-gap' }, 'Tap a number to adjust it before logging. Your last set is shown as a hint.') : ''),
+    sessionCard(),
     work ? timerCard() : '');
 }
 
@@ -1160,11 +1345,47 @@ function viewBackup() {
       } }, icon('trash', 15), ' Erase all data')));
 }
 
+/* ---------- history ---------- */
+function viewHistory() {
+  const days = [...new Set(state.work.map(x => x.date))].sort().reverse();
+  const totalSets = state.work.reduce((a, x) => a + x.sets, 0);
+  const volume = state.work.reduce((a, x) => a + x.sets * x.reps * x.weight, 0);
+  return h('div', {},
+    h('div', { class: 'stats' },
+      statTile('check', 'Workout days', days.length, 'with logged sets'),
+      statTile('dumbbell', 'Total sets', totalSets, 'all time'),
+      statTile('trend', 'Volume', Math.round(volume).toLocaleString(), state.unit + ' lifted')),
+    h('section', { class: 'card' },
+      h('div', { class: 'card-head' },
+        h('div', {},
+          h('h2', {}, 'Workout history'),
+          h('p', { class: 'muted' }, 'Every exercise and set you actually logged, newest first.')),
+        h('span', { class: 'pill accent' }, days.length + (days.length === 1 ? ' day' : ' days'))),
+      days.length ? '' : empty('Nothing logged yet. Start with today\'s workout.')),
+    ...days.map(ds => {
+      const entries = workOn(ds);
+      const s = sessionOn(ds);
+      const sets = entries.reduce((a, x) => a + x.sets, 0);
+      const dateLabel = new Date(ds + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+      return h('section', { class: 'card history-day' },
+        h('div', { class: 'card-head' },
+          h('div', {},
+            h('h2', {}, dateLabel),
+            h('p', { class: 'muted' }, (s ? s.day : 'Freestyle') + (ds === today() ? ' · today' : ''))),
+          h('span', { class: 'pill' }, sets + ' sets')),
+        entries.map(w => h('div', { class: 'row' },
+          h('b', {}, w.name),
+          h('span', { class: 'muted' }, w.sets + ' × ' + w.reps + ' @ ' + w.weight + ' ' + state.unit),
+          h('span', { class: 'pill accent' }, (w.sets * w.reps) + ' reps'))));
+    }));
+}
+
 /* ---------- navigation & shell ---------- */
 const TABS = {
   today: { label: 'Today', icon: 'calendar', view: viewToday, primary: true, group: 'Train' },
   routine: { label: 'Routine', icon: 'list', view: viewRoutine, primary: true, group: 'Train' },
   overload: { label: 'Overload', icon: 'trend', view: viewOverload, primary: true, group: 'Train' },
+  history: { label: 'History', icon: 'history', view: viewHistory, group: 'Train' },
   progress: { label: 'Progress', icon: 'pie', view: viewProgress, primary: true, group: 'Insights' },
   log: { label: 'Milestones', icon: 'trophy', view: viewMilestones, group: 'Insights' },
   graphs: { label: 'Graphs', icon: 'chart', view: viewGraphs, group: 'Insights' },

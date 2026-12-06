@@ -41,6 +41,10 @@ build step and no npm install.
   plus a live set-completion ring for the session.
 - **Last-set hints** — each exercise shows what you lifted last time and how
   many sets you have logged today.
+- **Editable sessions** — add exercises you did that were not in the plan, or
+  fix/remove logged sets. Session edits never change the saved routine.
+- **Workout history** — a day-by-day log of every exercise, set, rep and
+  weight you actually performed.
 - **Rest timer** — 60/90/120/180 second presets, pause/resume, +30 s, audio
   beep, vibration, and a floating timer that survives tab changes.
 - **Plate calculator** — bar weight plus plate inventory, per side, with the
