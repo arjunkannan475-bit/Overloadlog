@@ -2,16 +2,54 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Security: only scripts/styles from this folder may run. Blocks injected code. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
-  <title>OverloadLog</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="description" content="OverloadLog is a private, offline-first progressive overload tracker for the gym. Your data never leaves your browser.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4f6fa">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="OverloadLog">
+  <title>OverloadLog — Progressive Overload Tracker</title>
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header><h1>OverloadLog</h1><p class="muted">Track your progressive overload. Data stays in your browser.</p></header>
-  <main id="app"></main>
+  <a class="skip-link" href="#app">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="#" id="brand" aria-label="OverloadLog home">
+      <span class="logo" id="logo" aria-hidden="true"></span>
+      <span class="brand-copy">
+        <strong>OverloadLog</strong>
+        <small>Progressive overload tracker</small>
+      </span>
+    </a>
+    <div class="topbar-actions">
+      <span class="save-status" id="saveStatus" role="status" aria-live="polite"></span>
+      <button class="btn btn-soft topbar-btn" id="installBtn" type="button" aria-label="Install OverloadLog" hidden>
+        <span class="btn-ico" id="installIcon" aria-hidden="true"></span>
+        <span class="btn-text">Install</span>
+      </button>
+      <button class="btn btn-soft topbar-btn" id="platesBtn" type="button" aria-label="Open plate calculator">
+        <span class="btn-ico" id="platesIcon" aria-hidden="true"></span>
+        <span class="btn-text">Plates</span>
+      </button>
+      <button class="btn btn-icon" id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme">
+        <span id="themeIcon" aria-hidden="true"></span>
+      </button>
+    </div>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
   <datalist id="suggest"></datalist>
+  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
   <script src="app.js"></script>
 </body>
 </html>
