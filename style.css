@@ -569,6 +569,13 @@ input.exname:focus { background: var(--surface-2); border-color: var(--accent); 
 .donut .dlbl { fill: var(--muted); font-size: 12px; font-weight: 650; }
 @keyframes segin { from { opacity: 0; } }
 .sw { flex: none; display: inline-block; width: 11px; height: 11px; border-radius: 4px; }
+.mgrow > b { flex: 1 1 170px; }
+.mgrow .pill { margin-left: auto; }
+.mginput { flex: 0 1 190px; width: 190px; }
+@media (max-width: 620px) {
+  .mgrow .pill { margin-left: 0; }
+  .mginput { flex: 1 1 100%; width: 100%; }
+}
 
 /* ---------- charts ---------- */
 .chart { width: 100%; height: auto; margin-top: 8px; overflow: visible; }

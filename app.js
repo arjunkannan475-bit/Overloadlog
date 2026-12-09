@@ -467,10 +467,10 @@ function applyTemplate(tpl) {
   state.targets = [];
   state.sessions = [];
   save();
-  tab = 'routine';
+  tab = 'today';
   animate = true;
   render();
-  toast('Routine created', 'Set your starting weights below.', 'ok', 'check');
+  toast('Routine created', 'Tap Log on any exercise to record your first set.', 'ok', 'check');
 }
 function viewSetup() {
   const num = h('input', { type: 'number', min: 1, max: 7, value: 4, 'aria-label': 'Training days per week' });
@@ -589,6 +589,9 @@ function viewRoutine() {
     h('p', { class: 'muted' }, r.type === 'cycle'
       ? `Cycle routine: days repeat in order. ${r.days.length} days · ${totalEx} exercises · ${totalSets} planned sets.`
       : `Weekly routine: pick a weekday for each day. ${r.days.length} days · ${totalEx} exercises · ${totalSets} planned sets.`),
+    h('div', { class: 'add-row' },
+      h('button', { type: 'button', onclick: () => go('today') }, icon('calendar', 15), ' Go to today\'s workout'),
+      h('span', { class: 'muted small' }, 'This page edits the template. Logging happens on Today.')),
     r.days.map(dayCard),
     h('div', { class: 'add-row' },
       h('button', { type: 'button', onclick: () => { r.days.push({ name: 'Rest', weekday: r.days.length % 7, exercises: [] }); save(); render(); } }, icon('plus', 15), ' Add day'),
@@ -600,36 +603,67 @@ function viewRoutine() {
 }
 
 /* ---------- overload ---------- */
+function customWorkExercises() {
+  const routine = new Set(allExercises().map(e => e.name.trim().toLowerCase()));
+  const m = new Map();
+  for (const w of state.work) {
+    const k = w.name.trim().toLowerCase();
+    if (routine.has(k)) continue;
+    const prev = m.get(k);
+    if (!prev || w.date >= prev.date) {
+      m.set(k, {
+        id: w.exId, name: w.name, weight: w.weight, lastWeight: w.weight,
+        date: w.date, sets: w.sets, reps: w.reps
+      });
+    }
+  }
+  for (const l of state.log) {
+    if (!l || !l.name || !(l.to > 0)) continue;
+    const e = m.get(l.name.trim().toLowerCase());
+    if (e && l.date >= e.date) e.weight = Math.max(e.weight, l.to);
+  }
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function overloadRow(e, custom) {
+  const step = state.unit === 'kg' ? 2.5 : 5;
+  const inp = h('input', { type: 'number', min: 0, step: 'any', placeholder: 'New weight', 'aria-label': 'New weight for ' + e.name });
+  const go = w => {
+    w = wt(w);
+    if (w <= e.weight) return alert('New weight must be higher than ' + e.weight + ' ' + state.unit + '.');
+    const before = earned(), old = e.weight;
+    const open = state.targets.filter(t => t.exId === e.id && e.weight < t.goal);
+    state.log.push({ id: uid(), exId: e.id, name: e.name, from: old, to: w, date: today(), initial: old === 0 });
+    if (!custom) e.weight = w;
+    save(); render();
+    const fresh = earned().filter(n => !before.includes(n));
+    const gain = '+' + +(w - old).toFixed(2) + ' ' + state.unit + ' on ' + e.name;
+    if (open.some(t => w >= t.goal)) celebrate('Target hit!', gain);
+    else if (fresh.length) celebrate('Badge unlocked: ' + fresh[0], gain);
+    else celebrate('Overload!', gain);
+  };
+  inp.addEventListener('keydown', ev => ev.key === 'Enter' && go(inp.value));
+  return h('div', { class: 'row' }, h('b', {}, e.name),
+    h('span', { class: 'pill' }, custom
+      ? 'Last: ' + e.sets + ' × ' + e.reps + ' @ ' + e.lastWeight + ' ' + state.unit + ' · ' + ago(e.date)
+      : e.sets + ' × ' + e.repMin + '–' + e.repMax + ' @ ' + e.weight + ' ' + state.unit),
+    custom && e.weight > e.lastWeight ? h('span', { class: 'pill accent' }, 'Now: ' + e.weight + ' ' + state.unit) : '',
+    h('div', { class: 'vals' }, inp,
+      h('button', { type: 'button', onclick: () => go(inp.value) }, 'Overload'),
+      h('button', { class: 'btn-soft', type: 'button', onclick: () => go(e.weight + step) }, '+' + step)));
+}
+
 function viewOverload() {
   const days = state.routine ? state.routine.days.filter(d => d.exercises.length) : [];
-  if (!days.length) return empty('Add exercises in the Routine tab first.');
-  const step = state.unit === 'kg' ? 2.5 : 5;
+  const custom = customWorkExercises();
+  if (!days.length && !custom.length) return empty('Add exercises in the Routine tab or log one today first.');
   return h('div', {},
     h('p', { class: 'muted' }, 'Bump a working weight when you beat your rep target. Every increase is written to your overload history.'),
     days.map(d => h('section', { class: 'card' }, h('h2', {}, d.name),
-      d.exercises.map(e => {
-        const inp = h('input', { type: 'number', min: 0, step: 'any', placeholder: 'New weight', 'aria-label': 'New weight for ' + e.name });
-        const go = w => {
-          w = wt(w);
-          if (w <= e.weight) return alert('New weight must be higher than ' + e.weight + ' ' + state.unit + '.');
-          const before = earned(), old = e.weight;
-          const open = state.targets.filter(t => t.exId === e.id && e.weight < t.goal);
-          state.log.push({ id: uid(), exId: e.id, name: e.name, from: old, to: w, date: today(), initial: old === 0 });
-          e.weight = w;
-          save(); render();
-          const fresh = earned().filter(n => !before.includes(n));
-          const gain = '+' + +(w - old).toFixed(2) + ' ' + state.unit + ' on ' + e.name;
-          if (open.some(t => w >= t.goal)) celebrate('Target hit!', gain);
-          else if (fresh.length) celebrate('Badge unlocked: ' + fresh[0], gain);
-          else celebrate('Overload!', gain);
-        };
-        inp.addEventListener('keydown', ev => ev.key === 'Enter' && go(inp.value));
-        return h('div', { class: 'row' }, h('b', {}, e.name),
-          h('span', { class: 'pill' }, e.sets + ' × ' + e.repMin + '–' + e.repMax + ' @ ' + e.weight + ' ' + state.unit),
-          h('div', { class: 'vals' }, inp,
-            h('button', { type: 'button', onclick: () => go(inp.value) }, 'Overload'),
-            h('button', { class: 'btn-soft', type: 'button', onclick: () => go(e.weight + step) }, '+' + step)));
-      }))));
+      d.exercises.map(e => overloadRow(e, false)))),
+    custom.length ? h('section', { class: 'card' }, h('h2', {}, 'Session exercises'),
+      h('p', { class: 'muted' }, 'Logged in Today but not in your routine. Bump these here too — your routine stays untouched.'),
+      custom.map(e => overloadRow(e, true))) : '');
 }
 
 /* ---------- sessions, streak, today ---------- */
@@ -1128,20 +1162,41 @@ function viewGraphs() {
 }
 
 /* ---------- progress by muscle group ---------- */
-const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core'];
-const PAL = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899', '#84cc16', '#06b6d4'];
+const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core', 'Forearms'];
+const PAL = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899', '#84cc16', '#06b6d4', '#a855f7', '#f43f5e', '#0ea5e9', '#f59e0b'];
 const GDICT = [
+  [/forearm|wrist|grip/, 'Forearms'],
   [/romanian|rdl|stiff.?leg|leg curl|hamstring/, 'Hamstrings'], [/hip thrust|glute/, 'Glutes'],
   [/squat|lunge|leg press|leg extension/, 'Quads'], [/calf/, 'Calves'], [/deadlift/, 'Back'], [/curl/, 'Biceps'],
   [/incline|bench|chest|push.?up|fly|flye|pec/, 'Chest'], [/dip|tricep|pushdown|skull|extension/, 'Triceps'],
   [/shoulder|overhead press|military|lateral|front raise|face pull|rear delt|shrug/, 'Shoulders'],
   [/pull.?up|chin.?up|pulldown|row|\blat\b/, 'Back'], [/crunch|sit.?up|plank|leg raise|\bab/, 'Core']
 ];
-function groupOf(name) {
-  const k = name.trim().toLowerCase(), o = state.groups[k];
-  if (GROUPS.includes(o)) return o;
-  const m = GDICT.find(d => d[0].test(k));
+function normGroup(v) {
+  const t = String(v || '').trim().replace(/\s+/g, ' ');
+  if (!t) return '';
+  const known = GROUPS.find(g => g.toLowerCase() === t.toLowerCase());
+  return known || t.replace(/(^|\s)\S/g, s => s.toUpperCase());
+}
+function guessOf(name) {
+  const m = GDICT.find(d => d[0].test(name.trim().toLowerCase()));
   return m ? m[1] : null;
+}
+function groupOf(name) {
+  return normGroup(state.groups[name.trim().toLowerCase()]) || guessOf(name);
+}
+function groupColor(name) {
+  if (name === 'Unassigned') return '#94a3b8';
+  const i = GROUPS.indexOf(name);
+  if (i >= 0) return PAL[i % PAL.length];
+  let x = 0;
+  for (const c of name) x = (x * 31 + c.charCodeAt(0)) % 997;
+  const extra = PAL.length - GROUPS.length;
+  return extra > 0 ? PAL[GROUPS.length + (x % extra)] : PAL[x % PAL.length];
+}
+function groupOptions() {
+  const custom = [...new Set(Object.values(state.groups).map(normGroup).filter(g => g && !GROUPS.includes(g)))].sort();
+  return GROUPS.concat(custom);
 }
 function doughnut(items, total) {
   const R = 70, C = 2 * Math.PI * R; let off = 0;
@@ -1163,15 +1218,14 @@ function doughnut(items, total) {
 let pRange = 'week';
 function viewProgress() {
   const from = pRange === 'total' ? '' : addDays(today(), pRange === 'week' ? -6 : -29);
-  const rows = state.work.filter(x => x.date >= from), by = {}, un = new Map();
+  const rows = state.work.filter(x => x.date >= from), by = {};
   for (const x of rows) {
-    const g = groupOf(x.name), k = x.name.trim().toLowerCase();
-    if (!g) un.set(k, x.name);
+    const g = groupOf(x.name);
     by[g || 'Unassigned'] = (by[g || 'Unassigned'] || 0) + x.sets;
   }
   const total = Object.values(by).reduce((a, b) => a + b, 0);
   const items = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([name, sets]) =>
-    ({ name, sets, color: name === 'Unassigned' ? '#94a3b8' : PAL[GROUPS.indexOf(name)] }));
+    ({ name, sets, color: groupColor(name) }));
   const days = new Set(rows.map(x => x.date)).size, ups = state.log.filter(l => l.date >= from && isOverload(l)).length;
   const periods = h('div', { class: 'row' },
     [['week', 'Weekly'], ['month', 'Monthly'], ['total', 'All time']].map(([k, n]) =>
@@ -1190,14 +1244,36 @@ function viewProgress() {
       h('h2', {}, 'Sets per muscle group'),
       total ? h('div', { class: 'dwrap' }, doughnut(items, total), h('div', { class: 'dleg' }, legend))
         : empty('No sets logged in this period. Log exercises in the Today tab.')),
-    un.size ? h('section', { class: 'card' }, h('h2', {}, 'Which muscle group?'),
-      h('p', { class: 'muted' }, 'I could not guess these. Pick one and they will be counted from now on.'),
-      [...un].map(([k, n]) => h('div', { class: 'row' }, h('b', {}, n),
-        h('select', { value: '', 'aria-label': 'Muscle group for ' + n, onchange: ev => {
-          state.groups[k] = ev.target.value; save(); render();
-        } },
-          h('option', { value: '', disabled: true }, 'Choose group'),
-          GROUPS.map(g => h('option', { value: g }, g)))))) : '');
+    muscleEditor());
+}
+function muscleEditor() {
+  const names = new Map();
+  for (const x of state.work) names.set(x.name.trim().toLowerCase(), x.name);
+  for (const e of allExercises()) names.set(e.name.trim().toLowerCase(), e.name);
+  if (!names.size) return '';
+  const opts = groupOptions();
+  const list = h('datalist', { id: 'mgList' }, opts.map(g => h('option', { value: g })));
+  const rows = [...names].sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => {
+    const own = normGroup(state.groups[k]), guess = guessOf(n), eff = own || guess || '';
+    return h('div', { class: 'row mgrow' },
+      h('b', {}, n),
+      h('span', { class: 'pill ' + (own ? 'accent' : guess ? '' : 'bad') }, own ? 'Custom' : guess ? 'Guessed' : 'Unassigned'),
+      h('input', {
+        type: 'text', class: 'mginput', value: eff, list: 'mgList', placeholder: 'Type a group',
+        'aria-label': 'Muscle group for ' + n, onchange: ev => {
+          const v = normGroup(ev.target.value);
+          if (!v || v === guessOf(n)) delete state.groups[k];
+          else state.groups[k] = v;
+          save(); render();
+        }
+      }),
+      own ? h('button', { class: 'chip', type: 'button', title: 'Use the automatic guess again', onclick: () => {
+        delete state.groups[k]; save(); render();
+      } }, 'Reset') : '');
+  });
+  return h('section', { class: 'card' }, h('h2', {}, 'Muscle groups'),
+    h('p', { class: 'muted' }, 'Fix a wrong guess or type your own group (e.g. Forearms). Clear the field to reset.'),
+    list, rows);
 }
 
 /* ---------- targets ---------- */

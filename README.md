@@ -43,6 +43,8 @@ build step and no npm install.
   many sets you have logged today.
 - **Editable sessions** — add exercises you did that were not in the plan, or
   fix/remove logged sets. Session edits never change the saved routine.
+- **Session exercises in Overload** — ad-hoc exercises get their own Overload
+  card, so you can keep progressing them without editing the routine.
 - **Workout history** — a day-by-day log of every exercise, set, rep and
   weight you actually performed.
 - **Rest timer** — 60/90/120/180 second presets, pause/resume, +30 s, audio
@@ -55,7 +57,7 @@ build step and no npm install.
 - **Streak calendar** — a five-week heat map of done, rest, skipped, and missed
   days.
 - **Muscle-group doughnut** — weekly, monthly, or all-time sets, with editable
-  guesses for unknown exercise names.
+  guesses and your own custom groups (Forearms included).
 - **Graphs** — weight over time, overloads per exercise, days since last
   overload, and strongest current lifts.
 - **Targets** — goal weight and date, with time remaining or missed-by status.
