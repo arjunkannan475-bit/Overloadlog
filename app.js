@@ -192,7 +192,7 @@ function applyThemeUI() {
   const resolved = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
   const btn = document.getElementById('themeBtn');
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0b0f14' : '#f4f6fa');
+  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#171110' : '#fdf7ef');
   if (btn) {
     const next = mode === 'system' ? 'light' : mode === 'light' ? 'dark' : 'system';
     const ic = mode === 'system' ? 'monitor' : mode === 'light' ? 'sun' : 'moon';
@@ -1163,7 +1163,7 @@ function viewGraphs() {
 
 /* ---------- progress by muscle group ---------- */
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core', 'Forearms'];
-const PAL = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899', '#84cc16', '#06b6d4', '#a855f7', '#f43f5e', '#0ea5e9', '#f59e0b'];
+const PAL = ['#ff5a36', '#ff9f1c', '#ffd166', '#2dd4bf', '#0ea5e9', '#7c5cff', '#ec4899', '#84cc16', '#14b8a6', '#f59e0b', '#a855f7', '#f43f5e', '#38bdf8', '#fbbf24'];
 const GDICT = [
   [/forearm|wrist|grip/, 'Forearms'],
   [/romanian|rdl|stiff.?leg|leg curl|hamstring/, 'Hamstrings'], [/hip thrust|glute/, 'Glutes'],

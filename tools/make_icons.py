@@ -12,12 +12,20 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "icons"
 OUT.mkdir(exist_ok=True)
 
-BLUE = (37, 99, 235)
-VIOLET = (124, 58, 237)
+CORAL = (255, 90, 54)
+PINK = (236, 47, 122)
+AMBER = (255, 176, 32)
 
 
 def mix(a, b, t):
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def gradient(t):
+    t = max(0.0, min(1.0, t))
+    if t < 0.55:
+        return mix(CORAL, PINK, t / 0.55)
+    return mix(PINK, AMBER, (t - 0.55) / 0.45)
 
 
 def inside_rounded(x, y, x0, y0, x1, y1, radius):
@@ -48,9 +56,9 @@ def render(size: int, maskable: bool) -> bytes:
                         continue
 
                     t = max(0.0, min(1.0, x * 0.7 + y * 0.3))
-                    cr, cg, cb = mix(BLUE, VIOLET, t)
+                    cr, cg, cb = gradient(t)
                     glow = max(0.0, 1.0 - math.hypot(x - 0.18, y - 0.12) / 0.62)
-                    cr, cg, cb = mix((cr, cg, cb), (255, 255, 255), glow * 0.12)
+                    cr, cg, cb = mix((cr, cg, cb), (255, 255, 255), glow * 0.16)
 
                     barbell = (
                         inside_capsule(x, y, 0.235, 0.765, 0.5, 0.021)
@@ -113,7 +121,7 @@ def main() -> None:
     (OUT / "favicon.svg").write_text(
         """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#7c3aed"/>
+    <stop offset="0" stop-color="#ff9a3d"/><stop offset=".55" stop-color="#ff4f78"/><stop offset="1" stop-color="#ffb020"/>
   </linearGradient></defs>
   <rect width="64" height="64" rx="15" fill="url(#g)"/>
   <g fill="#fff">

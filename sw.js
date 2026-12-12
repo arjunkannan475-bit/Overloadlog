@@ -1,6 +1,6 @@
 /* OverloadLog service worker — app shell cached for offline use.
    Network-first so a local edit is never hidden behind a stale cache. */
-const VERSION = 'overloadlog-v3';
+const VERSION = 'overloadlog-v4';
 const ASSETS = [
   './',
   './index.html',
