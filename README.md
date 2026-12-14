@@ -44,7 +44,9 @@ build step and no npm install.
 - **Editable sessions** — add exercises you did that were not in the plan, or
   fix/remove logged sets. Session edits never change the saved routine.
 - **Session exercises in Overload** — ad-hoc exercises get their own Overload
-  card, so you can keep progressing them without editing the routine.
+  card, so you can keep progressing them without editing the routine. Names
+  match regardless of case or plural spelling (`tricep pushdowns` =
+  `Tricep Pushdown`).
 - **Workout history** — a day-by-day log of every exercise, set, rep and
   weight you actually performed.
 - **Rest timer** — 60/90/120/180 second presets, pause/resume, +30 s, audio

@@ -80,6 +80,24 @@ const fmt = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0
 const addDays = (ds, n) => { const d = new Date(ds + 'T00:00:00'); d.setDate(d.getDate() + n); return fmt(d); };
 const weekdayOf = ds => (new Date(ds + 'T00:00:00').getDay() + 6) % 7;
 const fmtTime = sec => { const m = Math.floor(sec / 60), s = Math.floor(sec % 60); return m + ':' + String(s).padStart(2, '0'); };
+/* Exercise identity: case, punctuation, spacing and simple plurals collapse
+   so "Tricep Pushdown", "TRICEP PUSHDOWN" and "tricep pushdowns" are one lift. */
+function exKey(name) {
+  const raw = String(name || '').trim().toLowerCase();
+  if (!raw) return '';
+  let s = raw;
+  if (s.normalize) s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  s = s.replace(/['’]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!s) return raw.replace(/\s+/g, ' ');
+  return s.split(' ').map(w => {
+    if (w.length < 3) return w;
+    if (/(ss|us|is)$/.test(w)) return w;
+    if (/ies$/.test(w)) return w.slice(0, -3) + 'y';
+    if (/(sses|ches|shes|xes|zes)$/.test(w)) return w.slice(0, -2);
+    if (/s$/.test(w)) w = w.slice(0, -1);
+    return w === 'flye' ? 'fly' : w;
+  }).join('');
+}
 const ago = ds => {
   const days = Math.max(0, Math.round((new Date(today() + 'T00:00:00') - new Date(ds + 'T00:00:00')) / 864e5));
   return days === 0 ? 'today' : days === 1 ? 'yesterday' : days + 'd ago';
@@ -138,6 +156,37 @@ function norm(s) {
   if (s.routine && Array.isArray(s.routine.days)) {
     s.routine.days.forEach((d, i) => { if (!Number.isInteger(d.weekday)) d.weekday = i; });
   }
+  // Re-bind saved sets and overloads by normalized name so older custom entries
+  // (which each had a random id) and name variants collapse into one exercise.
+  const routineIds = new Set();
+  const routineKey = new Map();
+  if (s.routine && Array.isArray(s.routine.days)) {
+    for (const d of s.routine.days) for (const e of d.exercises) {
+      routineIds.add(e.id);
+      const k = exKey(e.name);
+      if (k && !routineKey.has(k)) routineKey.set(k, e.id);
+    }
+  }
+  const bind = item => {
+    if (!item || typeof item.name !== 'string') return;
+    if (item.exId && routineIds.has(item.exId)) return;
+    const k = exKey(item.name);
+    if (!k) return;
+    item.exId = routineKey.get(k) || ('custom:' + k);
+  };
+  s.work.forEach(bind);
+  s.log.forEach(bind);
+  s.targets.forEach(t => {
+    if (!t || typeof t.exId !== 'string' || !t.exId.startsWith('custom:')) return;
+    const id = routineKey.get(t.exId.slice(7));
+    if (id) t.exId = id;
+  });
+  const groups = {};
+  for (const [k, v] of Object.entries(s.groups)) {
+    const nk = exKey(k);
+    if (nk) groups[nk] = v;
+  }
+  s.groups = groups;
   return s;
 }
 function valid(s) {
@@ -161,6 +210,7 @@ let animate = true;
 let saveTimer;
 
 function save() {
+  norm(state);
   try { localStorage.setItem(KEY, JSON.stringify(state)); }
   catch (e) { alert('Could not save. Storage may be full or blocked. Export a backup if you can.'); }
   const el = document.getElementById('saveStatus');
@@ -175,12 +225,88 @@ function save() {
 const allExercises = () => (state.routine ? state.routine.days.flatMap(d => d.exercises) : []);
 const findEx = id => allExercises().find(e => e.id === id);
 const findExByName = name => {
-  const n = String(name || '').trim().toLowerCase();
+  const n = exKey(name);
   if (!n) return null;
   const d = todayDay();
-  const todayMatch = d && d.exercises.find(e => e.name.trim().toLowerCase() === n);
-  return todayMatch || allExercises().find(e => e.name.trim().toLowerCase() === n);
+  const todayMatch = d && d.exercises.find(e => exKey(e.name) === n);
+  return todayMatch || allExercises().find(e => exKey(e.name) === n);
 };
+const customExId = key => 'custom:' + key;
+function resolveExercise(name) {
+  const linked = findExByName(name);
+  const key = exKey(name);
+  return { linked, exId: linked ? linked.id : (key ? customExId(key) : 'custom-' + uid()) };
+}
+/* Ad-hoc exercises grouped by normalized name. Weight follows the most recent
+   logged set or overload, so variants share one current weight and history. */
+function customExercises() {
+  const routineKeys = new Set(allExercises().map(e => exKey(e.name)));
+  const map = new Map();
+  const ensure = name => {
+    const k = exKey(name);
+    if (!k || routineKeys.has(k)) return null;
+    let c = map.get(k);
+    if (!c) {
+      c = { id: customExId(k), key: k, name, weight: 0, lastWeight: 0, lastDate: '', sets: 0, reps: 0 };
+      map.set(k, c);
+    }
+    return c;
+  };
+  for (const w of state.work) {
+    const c = ensure(w.name);
+    if (!c) continue;
+    if (!c.lastDate || w.date >= c.lastDate) {
+      c.lastDate = w.date; c.lastWeight = w.weight;
+      c.sets = w.sets; c.reps = w.reps; c.weight = w.weight;
+      c.name = w.name;
+    }
+  }
+  for (const l of state.log) {
+    const c = ensure(l.name);
+    if (!c || !(l.to > 0)) continue;
+    if (!c.name) c.name = l.name;
+    if (l.date > c.lastDate) { c.lastDate = l.date; c.weight = l.to; }
+    else if (l.date === c.lastDate) c.weight = Math.max(c.weight, l.to);
+  }
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+const exerciseCatalog = () => allExercises()
+  .map(e => ({ id: e.id, name: e.name, weight: e.weight }))
+  .concat(customExercises());
+function exerciseById(id) {
+  const direct = findEx(id);
+  if (direct) return direct;
+  const custom = customExercises().find(e => e.id === id);
+  if (custom) return custom;
+  // A custom exercise that was later added to the routine keeps its old
+  // custom:<key> target id working by matching the normalized name.
+  if (typeof id === 'string' && id.startsWith('custom:')) {
+    const key = id.slice(7);
+    return allExercises().find(e => exKey(e.name) === key) || null;
+  }
+  return null;
+}
+function weightSeries(ex) {
+  if (!ex) return [];
+  const map = new Map();
+  for (const l of state.log) {
+    if (l.exId !== ex.id || !(l.to > 0)) continue;
+    map.set(l.date, Math.max(map.get(l.date) || 0, l.to));
+  }
+  for (const w of state.work) {
+    if (w.exId !== ex.id || !(w.weight > 0)) continue;
+    map.set(w.date, Math.max(map.get(w.date) || 0, w.weight));
+  }
+  const out = [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  // Keep the pre-overload baseline so a single overload still reads as a jump.
+  if (out.length) {
+    const base = state.log
+      .filter(l => l.exId === ex.id && l.date === out[0][0] && l.from > 0)
+      .reduce((a, l) => (a === null || l.from < a ? l.from : a), null);
+    if (base !== null && base < out[0][1]) out.unshift([addDays(out[0][0], -1), base]);
+  }
+  return out.map(([date, v]) => ({ date, v }));
+}
 const sessionOn = ds => state.sessions.find(x => x.date === ds);
 const workOn = ds => state.work.filter(x => x.date === ds);
 const isOverload = l => l.from > 0;
@@ -603,28 +729,6 @@ function viewRoutine() {
 }
 
 /* ---------- overload ---------- */
-function customWorkExercises() {
-  const routine = new Set(allExercises().map(e => e.name.trim().toLowerCase()));
-  const m = new Map();
-  for (const w of state.work) {
-    const k = w.name.trim().toLowerCase();
-    if (routine.has(k)) continue;
-    const prev = m.get(k);
-    if (!prev || w.date >= prev.date) {
-      m.set(k, {
-        id: w.exId, name: w.name, weight: w.weight, lastWeight: w.weight,
-        date: w.date, sets: w.sets, reps: w.reps
-      });
-    }
-  }
-  for (const l of state.log) {
-    if (!l || !l.name || !(l.to > 0)) continue;
-    const e = m.get(l.name.trim().toLowerCase());
-    if (e && l.date >= e.date) e.weight = Math.max(e.weight, l.to);
-  }
-  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
 function overloadRow(e, custom) {
   const step = state.unit === 'kg' ? 2.5 : 5;
   const inp = h('input', { type: 'number', min: 0, step: 'any', placeholder: 'New weight', 'aria-label': 'New weight for ' + e.name });
@@ -645,9 +749,11 @@ function overloadRow(e, custom) {
   inp.addEventListener('keydown', ev => ev.key === 'Enter' && go(inp.value));
   return h('div', { class: 'row' }, h('b', {}, e.name),
     h('span', { class: 'pill' }, custom
-      ? 'Last: ' + e.sets + ' × ' + e.reps + ' @ ' + e.lastWeight + ' ' + state.unit + ' · ' + ago(e.date)
+      ? (e.sets
+        ? 'Last: ' + e.sets + ' × ' + e.reps + ' @ ' + e.lastWeight + ' ' + state.unit + ' · ' + ago(e.lastDate)
+        : 'Current: ' + e.weight + ' ' + state.unit)
       : e.sets + ' × ' + e.repMin + '–' + e.repMax + ' @ ' + e.weight + ' ' + state.unit),
-    custom && e.weight > e.lastWeight ? h('span', { class: 'pill accent' }, 'Now: ' + e.weight + ' ' + state.unit) : '',
+    custom && e.lastWeight > 0 && e.weight > e.lastWeight ? h('span', { class: 'pill accent' }, 'Now: ' + e.weight + ' ' + state.unit) : '',
     h('div', { class: 'vals' }, inp,
       h('button', { type: 'button', onclick: () => go(inp.value) }, 'Overload'),
       h('button', { class: 'btn-soft', type: 'button', onclick: () => go(e.weight + step) }, '+' + step)));
@@ -655,7 +761,7 @@ function overloadRow(e, custom) {
 
 function viewOverload() {
   const days = state.routine ? state.routine.days.filter(d => d.exercises.length) : [];
-  const custom = customWorkExercises();
+  const custom = customExercises();
   if (!days.length && !custom.length) return empty('Add exercises in the Routine tab or log one today first.');
   return h('div', {},
     h('p', { class: 'muted' }, 'Bump a working weight when you beat your rep target. Every increase is written to your overload history.'),
@@ -761,10 +867,9 @@ function addWorkEntry(data) {
   const sets = clamp(data.sets, 1, 50);
   const reps = clamp(data.reps, 1, 200);
   const weight = wt(data.weight);
-  const linked = findExByName(name);
+  const { linked, exId } = resolveExercise(name);
   state.work.push({
-    id: uid(), date: today(),
-    exId: linked ? linked.id : 'custom-' + uid(),
+    id: uid(), date: today(), exId,
     name, sets, reps, weight, custom: !linked
   });
   ensureSessionForWork();
@@ -777,7 +882,12 @@ function updateWorkEntry(id, data) {
   const w = state.work.find(x => x.id === id);
   if (!w) return;
   const name = String(data.name || '').trim().slice(0, 40);
-  if (name) w.name = name;
+  if (name) {
+    w.name = name;
+    const { linked, exId } = resolveExercise(name);
+    w.exId = exId;
+    w.custom = !linked;
+  }
   w.sets = clamp(data.sets, 1, 50);
   w.reps = clamp(data.reps, 1, 200);
   w.weight = wt(data.weight);
@@ -1015,7 +1125,7 @@ const CATS = [
   { id: 'Training days', unit: 'days', th: [1, 5, 15, 30, 60, 100], val: () => new Set(state.work.map(w => w.date)).size },
   { id: 'Weight gained', unit: '#', th: [5, 25, 50, 100, 250, 500], val: () => Math.round(state.log.filter(isOverload).reduce((a, l) => a + (l.to - l.from), 0) * 10) / 10 },
   { id: 'Workout streak', unit: 'in a row', th: [3, 7, 15, 30, 60, 100], val: () => streakInfo().best },
-  { id: 'Targets hit', unit: 'targets', th: [1, 3, 5, 10, 20, 40], val: () => state.targets.filter(t => { const e = findEx(t.exId); return e && e.weight >= t.goal; }).length },
+  { id: 'Targets hit', unit: 'targets', th: [1, 3, 5, 10, 20, 40], val: () => state.targets.filter(t => { const e = exerciseById(t.exId); return e && e.weight >= t.goal; }).length },
   { id: 'Workouts done', unit: 'workouts', th: [1, 10, 25, 50, 100, 200], val: () => state.sessions.filter(x => x.kind === 'done' && x.work).length }
 ];
 const uni = c => (c.unit === '#' ? state.unit : c.unit);
@@ -1025,7 +1135,9 @@ function exGroups() {
   const m = new Map();
   for (const l of state.log) {
     if (!isOverload(l)) continue;
-    const k = l.name.trim().toLowerCase(), g = m.get(k) || { key: k, name: l.name, rows: [] };
+    const k = exKey(l.name);
+    if (!k) continue;
+    const g = m.get(k) || { key: k, name: l.name, rows: [] };
     g.name = l.name; g.rows.push(l); m.set(k, g);
   }
   return [...m.values()].sort((a, b) => b.rows.length - a.rows.length);
@@ -1062,7 +1174,7 @@ function viewMilestones() {
       out.push(h('section', { class: 'card' }, h('h2', {}, 'Inside: each exercise'),
         groups.length
           ? h('div', { class: 'mgrid' }, groups.map(g => mBadge(g.name, g.rows.length, EXTH,
-            allExercises().some(e => e.name.trim().toLowerCase() === g.key) ? '' : 'not in routine', open('ex:' + g.key))))
+            allExercises().some(e => exKey(e.name) === g.key) ? '' : 'not in routine', open('ex:' + g.key))))
           : empty('No overloads yet.')));
       out.push(h('section', { class: 'card' }, h('h2', {}, 'Recent overloads'),
         state.log.filter(isOverload).length
@@ -1127,23 +1239,22 @@ const GRAPHS = {
   strongest: 'Strongest lifts (current weight)'
 };
 function viewGraphs() {
-  const exs = allExercises();
-  if (!exs.length) return empty('Add exercises in the Routine tab first.');
+  const exs = exerciseCatalog();
+  if (!exs.length) return empty('Add exercises in the Routine tab or log one today first.');
   if (!exs.some(e => e.id === gEx)) gEx = exs[0].id;
   const controls = [h('select', { value: gKind, 'aria-label': 'Graph type', onchange: ev => { gKind = ev.target.value; render(); } },
     Object.entries(GRAPHS).map(([k, v]) => h('option', { value: k }, v)))];
-  const logOf = e => state.log.filter(l => l.exId === e.id);
-  const overloadsOf = e => logOf(e).filter(isOverload);
+  const overloadsOf = e => state.log.filter(l => l.exId === e.id && isOverload(l));
   let chart, note = '';
   if (gKind === 'progress') {
     controls.push(h('select', { value: gEx, 'aria-label': 'Exercise', onchange: ev => { gEx = ev.target.value; render(); } },
       exs.map(e => h('option', { value: e.id }, e.name))));
-    const rows = logOf(findEx(gEx));
-    if (rows.length) {
+    const series = weightSeries(exs.find(e => e.id === gEx));
+    if (series.length) {
       const t = d => new Date(d + 'T00:00:00').getTime();
-      const baseline = rows[0].from > 0 ? rows[0].from : rows[0].to;
-      chart = lineChart([{ t: t(rows[0].date) - 864e5, v: baseline, label: 'Start' },
-        ...rows.map(l => ({ t: t(l.date), v: l.to, label: l.date }))]);
+      const pts = series.map(s => ({ t: t(s.date), v: s.v, label: s.date }));
+      if (pts.length === 1) pts.unshift({ t: pts[0].t - 864e5, v: pts[0].v, label: 'Start' });
+      chart = lineChart(pts);
     }
   } else if (gKind === 'count') {
     chart = barChart(exs.map(e => ({ label: e.name, value: overloadsOf(e).length })).sort((a, b) => b.value - a.value), '×');
@@ -1183,7 +1294,7 @@ function guessOf(name) {
   return m ? m[1] : null;
 }
 function groupOf(name) {
-  return normGroup(state.groups[name.trim().toLowerCase()]) || guessOf(name);
+  return normGroup(state.groups[exKey(name)]) || guessOf(name);
 }
 function groupColor(name) {
   if (name === 'Unassigned') return '#94a3b8';
@@ -1248,8 +1359,9 @@ function viewProgress() {
 }
 function muscleEditor() {
   const names = new Map();
-  for (const x of state.work) names.set(x.name.trim().toLowerCase(), x.name);
-  for (const e of allExercises()) names.set(e.name.trim().toLowerCase(), e.name);
+  for (const x of state.work) { const k = exKey(x.name); if (k) names.set(k, x.name); }
+  for (const l of state.log) { const k = exKey(l.name); if (k && !names.has(k)) names.set(k, l.name); }
+  for (const e of allExercises()) { const k = exKey(e.name); if (k) names.set(k, e.name); }
   if (!names.size) return '';
   const opts = groupOptions();
   const list = h('datalist', { id: 'mgList' }, opts.map(g => h('option', { value: g })));
@@ -1278,7 +1390,7 @@ function muscleEditor() {
 
 /* ---------- targets ---------- */
 function status(t) {
-  const e = findEx(t.exId);
+  const e = exerciseById(t.exId);
   if (!e) return ['', 'Exercise removed'];
   if (e.weight >= t.goal) return ['done', 'Achieved'];
   const left = Math.round((new Date(t.date) - new Date(today())) / 864e5);
@@ -1288,8 +1400,8 @@ function status(t) {
     : ['', gap + ' ' + state.unit + ' to go, ' + left + ' days left'];
 }
 function viewTargets() {
-  const exs = allExercises();
-  if (!exs.length) return empty('Add exercises in the Routine tab first.');
+  const exs = exerciseCatalog();
+  if (!exs.length) return empty('Add exercises in the Routine tab or log one today first.');
   const sel = h('select', { 'aria-label': 'Exercise' }, exs.map(e => h('option', { value: e.id }, e.name)));
   const goal = h('input', { type: 'number', min: 0, step: 'any', placeholder: 'Goal weight', 'aria-label': 'Goal weight' });
   const date = h('input', { type: 'date', value: today(), 'aria-label': 'Target date' });
@@ -1304,7 +1416,7 @@ function viewTargets() {
         } }, 'Add target'))),
     state.targets.length
       ? h('section', { class: 'card' }, h('h2', {}, 'Your targets'), state.targets.map(t => {
-        const [cls, text] = status(t), e = findEx(t.exId);
+        const [cls, text] = status(t), e = exerciseById(t.exId);
         return h('div', { class: 'row' },
           h('b', {}, e ? e.name : '(removed)'),
           h('span', { class: 'pill' }, t.goal + ' ' + state.unit + ' by ' + t.date),
